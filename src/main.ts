@@ -670,15 +670,9 @@ async function bootstrap(): Promise<void> {
   }
 
   function renderLedgerUi(): void {
-    const s = STRINGS[settings.lang];
-    if (ledgerSummary.totalWalks > 0 && !captureMode) {
-      titleLedgerNum.textContent = ledgerSummary.totalWalks.toLocaleString();
-      titleLedgerCount.title = s.mpLedgerTitleLabel;
-      titleLedgerCount.setAttribute('aria-label', s.mpLedgerTitleCount(ledgerSummary.totalWalks));
-      titleLedgerCount.hidden = false;
-    } else {
-      titleLedgerCount.hidden = true;
-    }
+    // Player counts are never shown (title, HUD, or dinner); only the companions' faces.
+    void titleLedgerNum;
+    titleLedgerCount.hidden = true;
     if (engine.isCompanionMode() && ledgerSummary.totalWalks > 0) {
       const baseRoster =
         activeRoster.length > 0
@@ -709,13 +703,6 @@ async function bootstrap(): Promise<void> {
         chip.append(c, nm);
         ledgerFooter.appendChild(chip);
       }
-      const totalPill = document.createElement('span');
-      totalPill.className = 'ledger-total-pill';
-      totalPill.title = s.mpLedgerTitleLabel;
-      totalPill.setAttribute('role', 'note');
-      totalPill.setAttribute('aria-label', s.mpLedgerTitleCount(ledgerSummary.totalWalks));
-      totalPill.innerHTML = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><rect x="4.5" y="3.5" width="7" height="8" rx="3" fill="#e8623d" stroke="#f5cb78" stroke-width="1.3"/><rect x="6.5" y="5.2" width="3" height="4.5" rx="1.2" fill="#ffe498"/></svg><span>${ledgerSummary.totalWalks.toLocaleString()}</span>`;
-      ledgerFooter.appendChild(totalPill);
       ledgerFooter.hidden = false;
     } else {
       ledgerFooter.hidden = true;
@@ -725,9 +712,9 @@ async function bootstrap(): Promise<void> {
   function renderRoomBadge(copied = false): void {
     const isLocal = activeMpMode === 'local';
     roomBadge.classList.toggle('is-local', isLocal);
-    const count = Math.max(1, activeRoster.length);
     roomBadgeCode.textContent = isLocal ? 'LOCAL' : activeRoomCode || 'WALK';
-    roomBadgeCount.textContent = String(count);
+    roomBadgeCount.textContent = '';
+    roomBadgeCount.hidden = true;
     roomBadgeCheck.style.display = copied ? 'inline-block' : 'none';
     roomBadge.title = STRINGS[settings.lang].mpCopyInvite;
     btnPauseInvite.hidden = !engine.isCompanionMode() || isLocal || !activeRoomCode;
