@@ -823,7 +823,7 @@ const FACE_OPEN: Spans = {
 const FACE_FRINGE: Spans = { ...FACE_OPEN, 8: [20, 19], 9: [7, 16] };
 const FACE_SLEEK: Spans = { ...FACE_OPEN, 6: [11, 16], 7: [8, 16], 8: [6, 16] };
 const EAR_FRONT: Spans = { 11: [2, 4], 12: [1, 4], 13: [1, 4], 14: [1, 4], 15: [2, 4] };
-const EAR_BACK: Spans = { 11: [15, 18], 12: [15, 18], 13: [15, 18], 14: [15, 18], 15: [15, 17], 16: [14, 17] };
+const EAR_BACK: Spans = { 11: [15, 18], 12: [14, 18], 13: [14, 18], 14: [14, 18], 15: [14, 17], 16: [13, 17] };
 
 function hash2(x: number, y: number): number {
   let n = (x * 374761393 + y * 668265263) | 0;
@@ -933,19 +933,20 @@ function buildHair(style: HairStyle, p: HairParams, child: boolean): HairLayers 
         back.shiftRows(9, s);
         for (let y = 6; y <= 14; y++) back.tex(-4, y, H_SHADE);
       } else {
-        front.span(8, 8, 11, H_TIE);
-        front.span(9, 8, 11, H_TIE);
-        front.rect(7, 10, 6, 5);
-        front.rect(7, 15, 5, 4);
-        front.span(19, 8, 11);
-        front.span(20, 8, 10);
-        front.span(21, 9, 10);
-        front.span(22, 9, 9);
+        // 3/4 back view: skull back-center sits left of the visible far cheek/ear.
+        front.span(8, 6, 9, H_TIE);
+        front.span(9, 6, 9, H_TIE);
+        front.rect(5, 10, 6, 5);
+        front.rect(5, 15, 5, 4);
+        front.span(19, 6, 9);
+        front.span(20, 6, 8);
+        front.span(21, 7, 8);
+        front.span(22, 7, 7);
         front.shiftRows(14, s);
         for (let y = 10; y <= 21; y++) {
           const o = y >= 14 ? s : 0;
-          if (y % 3 !== 0) front.tex(10 + o, y, H_SHADE);
-          front.tex(8 + o, y, H_HI);
+          if (y % 3 !== 0) front.tex(8 + o, y, H_SHADE);
+          front.tex(6 + o, y, H_HI);
         }
       }
       break;
@@ -963,7 +964,7 @@ function buildHair(style: HairStyle, p: HairParams, child: boolean): HairLayers 
         top = -3;
         hatY = 0;
       } else {
-        const bx = f ? 8 : 10;
+        const bx = f ? 8 : 8.5;
         front.ellipse(bx, -3.4, 3.9, 3.5, H_HAIR, -99, -1);
         front.span(0, bx - 2, bx + 1, H_TIE);
         front.span(-1, bx - 1, bx, H_TIE);
@@ -1493,6 +1494,9 @@ export interface DrawHumanOptions {
 
 const SWAY_STRIDE = [0, 0, 1, 1, 0, 0, -1, -1];
 
+/** Legs-together frame per facing in cook_coat_walk.png, used whenever a human stands still. */
+export const HUMAN_STAND_FRAME: Record<IsoDir, number> = { SE: 6, SW: 6, NE: 2, NW: 2 };
+
 function hairMoves(hair: HairStyle): boolean {
   return hair === 'long' || hair === 'ponytail' || hair === 'braids';
 }
@@ -1543,7 +1547,8 @@ function renderHuman(ctx: CanvasRenderingContext2D | null, assets: PixelAssets, 
     if (t && ctx) ctx.drawImage(t, rx - Math.round(t.width / 2), ry - t.height);
     return { ...HUMAN_DEFAULT_RIG, facingFront: opt.dir === 'SE' || opt.dir === 'SW' };
   }
-  const frame = opt.moving ? Math.floor(opt.animTime * 9) % 8 : 0;
+  // Standing still uses the legs-together passing frame (frame 0 is mid-stride)
+  const frame = opt.moving ? Math.floor(opt.animTime * 9) % 8 : HUMAN_STAND_FRAME[opt.dir];
   let sway = 0;
   if (!opt.reducedMotion && hairMoves(look.hair)) {
     sway = opt.moving ? SWAY_STRIDE[frame] : Math.round(Math.sin(opt.time * 1.7 + rx * 0.05) * 0.6);

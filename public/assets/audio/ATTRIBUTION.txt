@@ -1,0 +1,107 @@
+The Way Home / 回家的路 — Audio Attribution & License Manifest
+================================================================
+
+All sound effects in this directory are genuine, recorded audio files sourced via
+the official Wikimedia Commons MediaWiki API with verified permissive licenses
+(Public Domain, CC0, CC BY 3.0, or CC BY 4.0), trimmed/filtered/normalized to
+48 kHz Ogg Opus for web playback. The Christmas winter music is a 100% original
+composition rendered from sampled acoustic PCM waveforms in TimGM6mb.sf2.
+
+----------------------------------------------------------------
+1. REAL RECORDED SOUND EFFECTS (Wikimedia Commons)
+----------------------------------------------------------------
+
+- subway_train.ogg (10.60s)
+  Mixed from two real underground metro departure recordings (trimmed cleanly
+  after announcements to isolate pure electric traction motor acceleration,
+  steel wheel-rail clatter, and tunnel reverberation):
+  1) "London Underground 1996 Stock train departing a station.ogg"
+     Author: Philt3r
+     License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0)
+     Source: https://commons.wikimedia.org/wiki/File:London_Underground_1996_Stock_train_departing_a_station.ogg
+     Modifications: Sliced 10.1s-20.7s, high-pass filtered, layered & normalized.
+  2) "London Underground 1995 Stock train departing from Kings Cross Saint Pancras station.ogg"
+     Author: Philt3r
+     License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0)
+     Source: https://commons.wikimedia.org/wiki/File:London_Underground_1995_Stock_train_departing_from_Kings_Cross_Saint_Pancras_station.ogg
+     Modifications: Sliced 4.85s-15.45s (post-announcement), band-passed, layered & normalized.
+
+- subway_ambience.ogg (3.80s seamless loop)
+  Source file: "Droning train motor on halt.ogg"
+  Author: stephan (via PDsounds.org)
+  License: Public Domain
+  Source: https://commons.wikimedia.org/wiki/File:Droning_train_motor_on_halt.ogg
+  Modifications: Band-pass warmed (42-460 Hz) and crossfade-looped for underground station bed.
+
+- snow_footsteps.ogg (6.40s — 8 individual footsteps on a 0.80s sprite grid)
+  Source file: "Crunchy Snow Walking Sound Effect - Human Sounds.opus"
+  Author: Free Sounds Library User Spanac
+  License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0)
+  Source: https://commons.wikimedia.org/wiki/File:Crunchy_Snow_Walking_Sound_Effect_-_Human_Sounds.opus
+  Modifications: Extracted 8 crisp individual footsteps, high-pass cleaned, spaced on 0.80s grid.
+
+- city_winter_night.ogg (12.00s seamless loop)
+  Source file: "Highway from bridge right side.ogg"
+  Author: stephan (via PDsounds.org)
+  License: Public Domain
+  Source: https://commons.wikimedia.org/wiki/File:Highway_from_bridge_right_side.ogg
+  Modifications: Low-pass snow-muffled (48-2100 Hz) and equal-power crossfade-looped.
+  (Film soundtrack additionally layers a subtle idling-cab excerpt from
+   "Starting a car and driving.ogg", Author: stephan / PDsounds.org, Public Domain,
+   https://commons.wikimedia.org/wiki/File:Starting_a_car_and_driving.ogg)
+
+- door_open_close.ogg (3.00s — 3-cue sprite: open @ 0.00s, close @ 1.00s, creak @ 2.00s)
+  1) "Open Door (Gravity Sound).mp3"
+     Author: Gravity Sound (https://www.gravitysound.studio/)
+     License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0)
+     Source: https://commons.wikimedia.org/wiki/File:Open_Door_(Gravity_Sound).mp3
+  2) "Close door 2 (Gravity Sound).wav"
+     Author: Gravity Sound (https://www.gravitysound.studio/)
+     License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0)
+     Source: https://commons.wikimedia.org/wiki/File:Close_door_2_(Gravity_Sound).wav
+  3) "Door handle creaking.ogg"
+     Author: stephan (via PDsounds.org)
+     License: Public Domain
+     Source: https://commons.wikimedia.org/wiki/File:Door_handle_creaking.ogg
+  Modifications: Trimmed, high-pass cleaned, normalized, packed into 3-cue sprite.
+
+- bowl_clink.ogg (2.20s — 2-cue sprite: ceramic bowl placement @ 0.00s, tableware tap @ 1.40s)
+  1) "Chiming pottery 02.ogg"
+     Author: stephan (via PDsounds.org)
+     License: Public Domain
+     Source: https://commons.wikimedia.org/wiki/File:Chiming_pottery_02.ogg
+     Modifications: Gently pitch-warmed (0.76x) to match a thick stoneware noodle bowl.
+  2) "Cutlery on table.ogg"
+     Author: thore (via PDsounds.org)
+     License: Public Domain
+     Source: https://commons.wikimedia.org/wiki/File:Cutlery_on_table.ogg
+     Modifications: Extracted clean tableware placement tap (0.84s-1.32s).
+
+- kitchen_simmer.ogg (8.40s seamless loop)
+  Source file: "Boiling lentils.ogg"
+  Author: hugh (via PDsounds.org)
+  License: Public Domain
+  Source: https://commons.wikimedia.org/wiki/File:Boiling_lentils.ogg
+  Modifications: Warmed (85-4200 Hz), gently stereo-widened, and equal-power crossfade-looped.
+
+- sleigh_bells.ogg (3.40s)
+  Source file: "Sleigh bells.wav"
+  Author: The Midnite Wolf
+  License: CC0 1.0 Universal (http://creativecommons.org/publicdomain/zero/1.0/)
+  Source: https://commons.wikimedia.org/wiki/File:Sleigh_bells.wav
+  Modifications: High-pass cleaned, trimmed to 3.40s, normalized.
+
+----------------------------------------------------------------
+2. ORIGINAL WINTER CHRISTMAS SCORE
+----------------------------------------------------------------
+
+- christmas_music.ogg (56.32s seamless loop — "Snow Over Brooklyn (Home for Dinner)")
+  Composition: 100% original copyright-safe winter pentatonic composition in D major / B minor
+               written specifically for this project (no copyrighted melodies or progressions).
+  Instrument samples: Rendered directly from genuine 16-bit PCM acoustic multisamples in
+                      TimGM6mb.sf2 (Piano 1, Celesta, Harp LP, Arco Cello, Strings CLP)
+                      with stereo convolution hall reverberation.
+  SoundFont source: TimGM6mb.sf2 (Debian package `timgm6mb-soundfont`)
+  SoundFont authors: Tim Brechbill (2004), David Bolton (2010)
+  SoundFont license: GNU General Public License v2 (GPL-2)
+                     Upstream: https://github.com/musescore/musescore-old/commit/90c33ef9d87b3f5ff92efd3b07d89eb455fb1fef

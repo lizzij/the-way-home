@@ -12,14 +12,12 @@
  *   (pure gameplay: no rings, outlines, pills or text are ever drawn in capture).
  */
 import { drawNeighborAvatar } from '../art/avatarRenderer';
-import { HUMAN_COAT_PALETTES, SKIN_PALETTES } from '../art/humanSprites';
+import { HUMAN_COAT_PALETTES, HUMAN_STAND_FRAME, SKIN_PALETTES } from '../art/humanSprites';
 import {
   applySceneGrade,
   createSnowField,
   drawBreath,
   drawGroundShadow,
-  drawLampHalo,
-  drawLightCone,
   drawLightPool,
   drawPedSignal,
   drawPixelBench,
@@ -32,7 +30,6 @@ import {
   drawSteam,
   drawTransition,
   drawWarmPixelGlow,
-  drawWindowGlow,
   hash2,
   mulberry32,
   type Rng,
@@ -42,6 +39,22 @@ import {
   type SnowField,
   type SnowLight,
 } from '../art/pixelHelpers';
+import {
+  BUILDING_STOOP_LAMP_GLOBE,
+  drawApartmentFloorLights,
+  drawApartmentWarmthLights,
+  drawBuildingFloorLights,
+  drawBuildingTopLights,
+  drawCabLights,
+  drawLastBlockFloorLights,
+  drawLastBlockTopLights,
+  drawStreetFloorLights,
+  drawStreetTopLights,
+  drawSubwayTrainFloorLights,
+  LB_LAMP_GLOBE,
+  STREET_CORNER_LAMP_GLOBE,
+  STREET_ROAD_CLIP_POLY,
+} from '../art/sceneLighting';
 import { drawApartmentTributes, drawChangfenCart, drawNeighborWindows, drawNightWorkerAndZongzi } from '../art/tributeDetails';
 import { dialogLine, type Lang, STRINGS } from '../i18n/strings';
 import { animDuration, animRect, type AnimKey, type BuildingLayout, type PixelAssets } from './assetLoader';
@@ -202,9 +215,58 @@ function inShape(s: Shape, x: number, y: number): boolean {
 }
 
 function dirFromDelta(dx: number, dy: number, fallback: IsoDir): IsoDir {
-  if (Math.hypot(dx, dy) < 0.05) return fallback;
-  if (dy >= -0.2 * Math.abs(dx)) return dx >= 0 ? 'SE' : 'SW';
-  return dx >= 0 ? 'NE' : 'NW';
+  const len = Math.hypot(dx, dy);
+  if (len < 0.05) return fallback;
+  // True isometric quadrant mapping with a tiny (~6%) deadband hysteresis around
+  // the horizontal and vertical axes so near-axis walking never flickers NE <-> SE.
+  const dead = len * 0.06;
+  const east = Math.abs(dx) < dead ? fallback === 'SE' || fallback === 'NE' : dx > 0;
+  const south = Math.abs(dy) < dead ? fallback === 'SE' || fallback === 'SW' : dy > 0;
+  if (south) return east ? 'SE' : 'SW';
+  return east ? 'NE' : 'NW';
+}
+
+// --- Isometric floor axes -------------------------------------------------
+// Sprites only have 4 diagonal facings, so anyone walking on another heading looks like they
+// are crab-walking. Escorts therefore walk strictly along the two 2:1 floor axes.
+type IsoAxis = 'u' | 'w';
+const ISO_U: Vec2 = { x: 2 / Math.sqrt(5), y: 1 / Math.sqrt(5) }; // + = SE, - = NW
+const ISO_W: Vec2 = { x: 2 / Math.sqrt(5), y: -1 / Math.sqrt(5) }; // + = NE, - = SW
+const ISO_K = 1 / (0.8 * Math.sqrt(5));
+
+/** Decompose a screen vector into components along ISO_U (a) and ISO_W (b). */
+function isoComponents(vx: number, vy: number): { a: number; b: number } {
+  return { a: (vx + 2 * vy) * ISO_K, b: (vx - 2 * vy) * ISO_K };
+}
+
+function isoUnit(d: IsoDir): Vec2 {
+  return d === 'SE' ? ISO_U : d === 'NW' ? { x: -ISO_U.x, y: -ISO_U.y } : d === 'NE' ? ISO_W : { x: -ISO_W.x, y: -ISO_W.y };
+}
+
+/**
+ * Follow a group heading: keep motion inside a narrow cone around the heading's diagonal so a
+ * walker always faces where they go (never a staircase of NE/SE flips). Null = target is behind.
+ */
+function coneVector(vx: number, vy: number, heading: IsoDir, tan = 0.45): Vec2 | null {
+  const H = isoUnit(heading);
+  const along = vx * H.x + vy * H.y;
+  if (along <= 0.5) return null;
+  const P = { x: -H.y, y: H.x };
+  const lim = along * tan + 0.3;
+  const perp = clamp(vx * P.x + vy * P.y, -lim, lim);
+  return { x: H.x * along + P.x * perp, y: H.y * along + P.y * perp };
+}
+
+function isoDirFor(axis: IsoAxis, sgn: number): IsoDir {
+  return axis === 'u' ? (sgn >= 0 ? 'SE' : 'NW') : sgn >= 0 ? 'NE' : 'SW';
+}
+
+/** Keep walking on the current axis until the other one clearly dominates (no zig-zag flicker). */
+function pickIsoAxis(cur: IsoAxis, a: number, b: number): IsoAxis {
+  const ca = Math.abs(a);
+  const cb = Math.abs(b);
+  if (cur === 'u') return (ca < 1.5 && cb > 1.5) || cb > ca * 2.2 ? 'w' : 'u';
+  return (cb < 1.5 && ca > 1.5) || ca > cb * 2.2 ? 'u' : 'w';
 }
 
 // ---------------------------------------------------------------------------
@@ -275,7 +337,38 @@ interface Npc {
   carry: 'bag' | 'shopping' | 'suitcase' | null;
   seated: boolean;
   vk?: number; // eased walk speed 0..1
+  /** Walking extras use the 4-direction neighbor rig (real back/side views) instead of a front-only still. */
+  avatar?: AvatarConfig;
+  /** Only use `avatar` while walking (painted sprite when standing or seated). */
+  avatarWhenMoving?: boolean;
 }
+
+/** 4-direction neighbor-rig looks for extras who walk (front-only stills can't turn). */
+const SANTA_WALKER_GREEN: AvatarConfig = {
+  species: 'human', skin: 'golden', hair: 'short', hairColor: 'espresso', facialHair: 'none', build: 'adult',
+  outfit: 'coat', coat: 'pine', scarf: 'cream', hat: 'santa', accessory: 'none', carry: 'none',
+};
+const SANTA_WALKER_STRIPE: AvatarConfig = {
+  species: 'human', skin: 'olive', hair: 'curly', hairColor: 'ink', facialHair: 'none', build: 'youth',
+  outfit: 'puffer', coat: 'burgundy', scarf: 'sage', hat: 'santa', accessory: 'none', carry: 'none',
+};
+const STREET_CROSSER: AvatarConfig = {
+  species: 'human', skin: 'warm', hair: 'short', hairColor: 'chestnut', facialHair: 'stubble', build: 'adult',
+  outfit: 'long_coat', coat: 'charcoal', scarf: 'red', hat: 'beanie', accessory: 'none', carry: 'none',
+};
+
+const JACKY_INDOOR: AvatarConfig = {
+  species: 'human', skin: 'warm', hair: 'short', hairColor: 'ink', facialHair: 'none', build: 'adult',
+  outfit: 'coat', coat: 'snow', scarf: 'none', hat: 'none', accessory: 'none', carry: 'none',
+};
+const FAMILY_PARTNER_WALK: AvatarConfig = {
+  species: 'human', skin: 'warm', hair: 'long', hairColor: 'ink', facialHair: 'none', build: 'adult',
+  outfit: 'coat', coat: 'pine', scarf: 'none', hat: 'none', accessory: 'none', carry: 'none',
+};
+const FAMILY_CHILD_WALK: AvatarConfig = {
+  species: 'human', skin: 'warm', hair: 'bob', hairColor: 'ink', facialHair: 'none', build: 'child',
+  outfit: 'coat', coat: 'ochre', scarf: 'none', hat: 'none', accessory: 'none', carry: 'none',
+};
 
 function makeNpc(id: string, sprite: NpcSprite, x: number, y: number, nativeFacesLeft = false): Npc {
   return {
@@ -351,6 +444,7 @@ interface Santa {
   walkTo: Vec2 | null; // walkers: their own stoop a stretch down the block
   slot: Vec2; // walkers: offset from Jacky while walking alongside
   wState: 'home' | 'walk' | 'stopped';
+  axis?: IsoAxis;
 }
 
 // --- Street path constants (2:1 diagonal avenue crossing the right crosswalk) ---
@@ -366,7 +460,6 @@ const STREET_LAMPS: Array<{ x: number; y: number; h: number }> = [
   { x: 82, y: 199, h: 60 },
   { x: 198, y: 246, h: 60 },
 ];
-const CORNER_LAMP = { lampX: 488, lampY: 212, poolX: 470, poolY: 306 };
 /** 肠粉 rice-roll cart resting by the striped-awning shop window (bottom-center). */
 const CHANGFEN_CART: Vec2 = { x: 120, y: 180 };
 /** Tired night-shift neighbor by the corner, a step from where Jacky waits for the light. */
@@ -389,6 +482,10 @@ interface AmbientWalkerState {
   slotDy: number;
   speed: number;
   phase: number;
+  vxSmooth: number;
+  vySmooth: number;
+  dirHoldT: number;
+  axis: IsoAxis;
   emote: EmoteKey | null;
   emoteT: number;
   nextEmoteAt: number;
@@ -397,9 +494,9 @@ interface AmbientWalkerState {
 const DEFAULT_ESCORT_WALKERS: LedgerEntry[] = [
   {
     id: 'escort-1',
-    name: 'Mochi',
-    avatar: { species: 'cat', skin: 'warm', hair: 'short', hairColor: 'ink', facialHair: 'none', build: 'adult', outfit: 'coat', coat: 'natural', scarf: 'red', hat: 'santa', accessory: 'blush', carry: 'lantern' },
-    wish: 'safe_home',
+    name: 'Robot',
+    avatar: { species: 'robot', skin: 'warm', hair: 'short', hairColor: 'ink', facialHair: 'none', build: 'adult', outfit: 'coat', coat: 'natural', scarf: 'gold', hat: 'santa', accessory: 'blush', carry: 'lantern' },
+    wish: 'walk_together',
     completedAt: '',
   },
   {
@@ -411,9 +508,9 @@ const DEFAULT_ESCORT_WALKERS: LedgerEntry[] = [
   },
   {
     id: 'escort-3',
-    name: 'Bao',
-    avatar: { species: 'panda', skin: 'warm', hair: 'short', hairColor: 'ink', facialHair: 'none', build: 'adult', outfit: 'coat', coat: 'natural', scarf: 'red', hat: 'santa', accessory: 'blush', carry: 'zongzi' },
-    wish: 'warm_noodles',
+    name: 'Snowman',
+    avatar: { species: 'snowman', skin: 'warm', hair: 'short', hairColor: 'ink', facialHair: 'none', build: 'adult', outfit: 'coat', coat: 'natural', scarf: 'red', hat: 'santa', accessory: 'blush', carry: 'mandarin' },
+    wish: 'safe_home',
     completedAt: '',
   },
   {
@@ -425,9 +522,9 @@ const DEFAULT_ESCORT_WALKERS: LedgerEntry[] = [
   },
   {
     id: 'escort-5',
-    name: 'Capy',
-    avatar: { species: 'capybara', skin: 'warm', hair: 'short', hairColor: 'ink', facialHair: 'none', build: 'adult', outfit: 'coat', coat: 'natural', scarf: 'sage', hat: 'none', accessory: 'flower', carry: 'mandarin' },
-    wish: 'walk_together',
+    name: 'Mochi',
+    avatar: { species: 'cat', skin: 'warm', hair: 'short', hairColor: 'ink', facialHair: 'none', build: 'adult', outfit: 'coat', coat: 'natural', scarf: 'red', hat: 'santa', accessory: 'blush', carry: 'zongzi' },
+    wish: 'safe_home',
     completedAt: '',
   },
   {
@@ -453,44 +550,32 @@ const LB_WALK_POLY = [
 const LB_TREE: Vec2 = { x: 391, y: 310 }; // foreground curb tree trunk base (occBlockTree)
 const LB_LAMP = { x: 154, y: 218, headX: 137, headY: 117 }; // painted lamppost base + lamp head
 const LB_STOOP: Vec2 = { x: 500, y: 312 }; // foot of the right-side stoop (-> building)
-const LB_HAT: Vec2 = { x: 304, y: 268 }; // fallen Santa hat on the sidewalk
-const LB_STRING_LIGHTS: Vec2[] = [
-  { x: 168, y: 131 },
-  { x: 176, y: 135 },
-  { x: 184, y: 138 },
-  { x: 193, y: 140 },
-  { x: 203, y: 139 },
-  { x: 213, y: 141 },
-  { x: 224, y: 143 },
-  { x: 236, y: 145 },
-  { x: 247, y: 143 },
-  { x: 258, y: 142 },
-  { x: 268, y: 144 },
-];
+const LB_HAT: Vec2 = { x: 316, y: 274 }; // fallen Santa hat on the sidewalk
 /**
  * Six neighbors in Santa suits, loosely gathered by the string-light stoop. They
  * make room as he passes (a short step toward the building line); two of them
  * happen to be going his way and walk a stretch beside him to their own stoop.
  */
 const SANTA_CREW: Array<{ sprite: NpcSprite; home: Vec2; walkTo?: Vec2; slot?: Vec2 }> = [
-  { sprite: 'santaWave', home: { x: 126, y: 180 } },
-  { sprite: 'santaBeard', home: { x: 158, y: 192 }, walkTo: { x: 248, y: 218 }, slot: { x: -40, y: 0 } },
-  { sprite: 'santaCocoa', home: { x: 188, y: 219 } },
-  { sprite: 'santaSweater', home: { x: 216, y: 210 }, walkTo: { x: 276, y: 227 }, slot: { x: 36, y: 0 } },
-  { sprite: 'santaReindeer', home: { x: 250, y: 238 } },
-  { sprite: 'santaHatless', home: { x: 320, y: 257 } },
+  { sprite: 'santaWave', home: { x: 112, y: 171 } },
+  { sprite: 'santaBeard', home: { x: 168, y: 191 }, walkTo: { x: 266, y: 224 }, slot: { x: -42, y: 0 } },
+  { sprite: 'santaCocoa', home: { x: 212, y: 207 } },
+  { sprite: 'santaSweater', home: { x: 256, y: 222 }, walkTo: { x: 318, y: 244 }, slot: { x: 40, y: 0 } },
+  { sprite: 'santaReindeer', home: { x: 298, y: 237 } },
+  { sprite: 'santaHatless', home: { x: 348, y: 255 } },
 ];
 /** Unit step from the sidewalk toward the building line (perpendicular to the block). */
 const LB_TO_BUILDING: Vec2 = { x: 0.34, y: -0.94 };
 
 // --- Apartment threshold beats (seconds from arriving at the door) ---
 const G_DOOR = 0.35; // the door opens from inside before his key reach completes
-const G_STEP = 0.9; // he steps over the threshold
-const G_GREET = 2.25; // ~0.6 s held in the doorway, then 回来啦。
-const G_SLIPPERS = 2.55; // the child sets the slippers down, turned toward him
-const G_BAG = 3.0; // the adult takes the mandarin bag
-const G_BRUSH = 3.25; // snow brushed off his shoulders onto the mat
-const G_DONE = 4.3; // family heads to the table
+const G_STEP = 0.95; // he steps gently over the threshold
+const G_GREET = 2.05; // a warm beat held in the doorway, then 回来啦。
+const G_SLIPPERS = 2.45; // the child sets the slippers down, turned toward him
+const G_ACK = 3.15; // he nods softly: 嗯。
+const G_BAG = 3.25; // the adult takes the mandarin bag
+const G_BRUSH = 3.65; // snow brushed off his shoulders onto the mat
+const G_DONE = 5.1; // family heads to the table
 const SPARE_CHAIR_SEAT: Vec2 = { x: 330, y: 230 }; // front-left chair seat (the bag rests here)
 const SIT_S = 0.45; // easing down onto the chair
 /** The whole apartment cutaway up to the ceiling line: no flake draws on the room (the window has its own). */
@@ -536,6 +621,8 @@ export class GameEngine {
   private rng: Rng = Math.random;
 
   private capture = false;
+  /** Warm light that follows Jacky so he reads at a glance among companions (0 = off). */
+  public heroLight = 0.6;
   private captureShot = 0;
   private captureFrame = 0;
   private captureViewH = 320;
@@ -573,9 +660,9 @@ export class GameEngine {
   private ambientWalkers: AmbientWalkerState[] = [];
   private ambientByeEmoted = false;
   private mpJacky: SharedJackyState = {
-    x: 214,
-    y: 230,
-    dir: 'SE',
+    x: 162,
+    y: 298,
+    dir: 'NE',
     moving: false,
     nodTimer: 0,
     tension: 1,
@@ -715,6 +802,7 @@ export class GameEngine {
   private ap = {
     greetT: -1,
     greeted: false,
+    ackDone: false,
     bagGiven: false,
     slippersOut: 0,
     snowOnMat: 0,
@@ -800,7 +888,7 @@ export class GameEngine {
   public setLanguage(lang: Lang): void {
     this.lang = lang;
     // Re-localize anything currently on screen
-    if (this.subtitle && this.subtitleKey) this.showLine(this.subtitleKey as 'greet' | 'dinner' | 'thanks', this.subtitle.until - this.time, true);
+    if (this.subtitle && this.subtitleKey) this.showLine(this.subtitleKey as 'greet' | 'ack' | 'dinner' | 'thanks', this.subtitle.until - this.time, true);
     if (this.discovery && this.discoveryKey) this.showDiscovery(this.discoveryKey as 'catDiscovery' | 'neighborNod', this.discovery.until - this.time, true);
     const hk = this.hintKey;
     this.hintKey = '';
@@ -1210,45 +1298,49 @@ export class GameEngine {
     this.destination = null;
 
     if (scene === 'subway_platform') {
-      this.player.x = 214;
-      this.player.y = 230;
-      this.player.dir = 'SE';
-      this.localWalker.x = 184;
-      this.localWalker.y = 248;
-      this.localWalker.dir = 'SE';
+      this.player.x = 162;
+      this.player.y = 294;
+      this.player.dir = 'NE';
+      this.localWalker.x = 198;
+      this.localWalker.y = 312;
+      this.localWalker.dir = 'NE';
       this.mpJacky.stage = 'start';
-      this.mpJacky.x = 214;
-      this.mpJacky.y = 230;
+      this.mpJacky.x = 162;
+      this.mpJacky.y = 294;
+      this.mpJacky.dir = 'NE';
     } else if (scene === 'street') {
-      this.player.x = 92;
-      this.player.y = 176;
+      this.player.x = 104;
+      this.player.y = 198;
       this.player.dir = 'SE';
-      this.localWalker.x = 72;
-      this.localWalker.y = 164;
+      this.localWalker.x = 62;
+      this.localWalker.y = 184;
       this.localWalker.dir = 'SE';
       this.mpJacky.stage = 'walk_curb';
-      this.mpJacky.x = 92;
-      this.mpJacky.y = 176;
+      this.mpJacky.x = 104;
+      this.mpJacky.y = 198;
+      this.mpJacky.dir = 'SE';
     } else if (scene === 'last_block') {
-      this.player.x = 122;
-      this.player.y = 192;
+      this.player.x = 114;
+      this.player.y = 196;
       this.player.dir = 'SE';
-      this.localWalker.x = 92;
+      this.localWalker.x = 74;
       this.localWalker.y = 184;
       this.localWalker.dir = 'SE';
       this.mpJacky.stage = 'walk_block';
-      this.mpJacky.x = 122;
-      this.mpJacky.y = 192;
+      this.mpJacky.x = 114;
+      this.mpJacky.y = 196;
+      this.mpJacky.dir = 'SE';
     } else if (scene === 'building') {
-      this.player.x = 232;
-      this.player.y = 328;
+      this.player.x = 234;
+      this.player.y = 326;
       this.player.dir = 'NE';
-      this.localWalker.x = 202;
-      this.localWalker.y = 320;
+      this.localWalker.x = 196;
+      this.localWalker.y = 322;
       this.localWalker.dir = 'NE';
       this.mpJacky.stage = 'climb_stoop';
-      this.mpJacky.x = 232;
-      this.mpJacky.y = 328;
+      this.mpJacky.x = 234;
+      this.mpJacky.y = 326;
+      this.mpJacky.dir = 'NE';
     } else if (scene === 'apartment') {
       this.localWalker.x = -100;
       this.localWalker.y = -100;
@@ -1303,32 +1395,32 @@ export class GameEngine {
     type SpawnSlot = { x: number; y: number; dx: number; dy: number; dir: IsoDir };
     const configs: Record<string, SpawnSlot[]> = {
       subway_platform: [
-        { x: 244, y: 266, dx: 24, dy: 28, dir: 'SE' },
-        { x: 162, y: 274, dx: -36, dy: 24, dir: 'SE' },
-        { x: 204, y: 294, dx: -12, dy: 42, dir: 'SE' },
-        { x: 144, y: 256, dx: -54, dy: 14, dir: 'SE' },
-        { x: 268, y: 246, dx: 42, dy: 16, dir: 'SE' },
+        { x: 206, y: 274, dx: 44, dy: -16, dir: 'NE' },
+        { x: 190, y: 344, dx: 22, dy: 48, dir: 'NE' },
+        { x: 246, y: 262, dx: 84, dy: -26, dir: 'NE' },
+        { x: 252, y: 298, dx: 88, dy: 10, dir: 'NE' },
+        { x: 232, y: 330, dx: 64, dy: 38, dir: 'NE' },
       ],
       street: [
-        { x: 52, y: 164, dx: -36, dy: -12, dir: 'SE' },
-        { x: 84, y: 188, dx: -18, dy: 16, dir: 'SE' },
-        { x: 36, y: 158, dx: -56, dy: -18, dir: 'SE' },
-        { x: 66, y: 184, dx: -40, dy: 10, dir: 'SE' },
-        { x: 96, y: 196, dx: 22, dy: 14, dir: 'SE' },
+        { x: 196, y: 208, dx: 84, dy: 24, dir: 'SE' },
+        { x: 190, y: 230, dx: 76, dy: 42, dir: 'SE' },
+        { x: 156, y: 194, dx: 48, dy: 8, dir: 'SE' },
+        { x: 148, y: 216, dx: 40, dy: 26, dir: 'SE' },
+        { x: 28, y: 172, dx: -52, dy: -16, dir: 'SE' },
       ],
       last_block: [
-        { x: 74, y: 174, dx: -36, dy: -10, dir: 'SE' },
-        { x: 104, y: 196, dx: -18, dy: 14, dir: 'SE' },
-        { x: 54, y: 166, dx: -56, dy: -16, dir: 'SE' },
-        { x: 86, y: 192, dx: -40, dy: 8, dir: 'SE' },
-        { x: 144, y: 202, dx: 26, dy: 12, dir: 'SE' },
+        { x: 156, y: 210, dx: 42, dy: 16, dir: 'SE' },
+        { x: 40, y: 172, dx: -72, dy: -22, dir: 'SE' },
+        { x: 78, y: 164, dx: -38, dy: -16, dir: 'SE' },
+        { x: 198, y: 228, dx: 84, dy: 32, dir: 'SE' },
+        { x: 14, y: 158, dx: -110, dy: -36, dir: 'SE' },
       ],
       building: [
-        { x: 164, y: 304, dx: 0, dy: 0, dir: 'NE' },
-        { x: 194, y: 334, dx: 0, dy: 0, dir: 'NE' },
-        { x: 264, y: 332, dx: 0, dy: 0, dir: 'NW' },
-        { x: 134, y: 294, dx: 0, dy: 0, dir: 'NE' },
-        { x: 236, y: 344, dx: 0, dy: 0, dir: 'NE' },
+        { x: 154, y: 298, dx: 0, dy: 0, dir: 'NE' },
+        { x: 108, y: 282, dx: 0, dy: 0, dir: 'NE' },
+        { x: 142, y: 336, dx: 0, dy: 0, dir: 'NE' },
+        { x: 244, y: 340, dx: 0, dy: 0, dir: 'NW' },
+        { x: 82, y: 314, dx: 0, dy: 0, dir: 'NE' },
       ],
     };
 
@@ -1336,7 +1428,7 @@ export class GameEngine {
     for (let i = 0; i < chosen.length; i++) {
       const entry = chosen[i];
       const sp = slots[i % slots.length];
-      const safe = this.nearestStandable(sp.x, sp.y, 28) ?? { x: sp.x, y: sp.y };
+      const safe = this.ambientCanStand(sp.x, sp.y) ? { x: sp.x, y: sp.y } : (this.nearestStandable(sp.x, sp.y, 28) ?? { x: sp.x, y: sp.y });
       this.ambientWalkers.push({
         id: entry.id || `amb-${i}`,
         name: entry.name,
@@ -1352,20 +1444,161 @@ export class GameEngine {
         slotDy: sp.dy,
         speed: 37 + (i % 3) * 3.5,
         phase: i * 1.37,
+        vxSmooth: 0,
+        vySmooth: 0,
+        dirHoldT: 0,
+        axis: sp.dir === 'NE' || sp.dir === 'SW' ? 'w' : 'u',
         emote: null,
         emoteT: 0,
         nextEmoteAt: this.time + 5 + i * 3.2,
       });
     }
+    this.relaxAmbientWalkers(4);
   }
 
   private ambientCanStand(x: number, y: number): boolean {
     if (!this.canStand(x, y, true)) return false;
-    // Keep ambient walkers slightly back from the subway platform yellow tactile edge.
+    // Keep ambient walkers comfortably back from the subway platform yellow tactile edge.
     if (this.scene === 'subway_platform' && y < 334 - x * 0.5 + 12) return false;
-    // Never crowd inside the private building vestibule.
-    if (this.scene === 'building' && x > 282) return false;
+    // On building, keep ambient walkers cleanly on the snowy sidewalk & bottom landing (never mid-stair or inside vestibule).
+    if (this.scene === 'building' && (x > 282 || (x >= 195 && y < 298 + (x - 205) * 0.3 + 6))) return false;
     return true;
+  }
+
+  private ellipticalRadii(aHuman: boolean, bHuman: boolean): { rx: number; ry: number } {
+    return aHuman && bHuman ? { rx: 32, ry: 19 } : { rx: 26, ry: 16 };
+  }
+
+  private collectImmovableObstacles(forHuman: boolean): Array<{ x: number; y: number; rx: number; ry: number }> {
+    const out: Array<{ x: number; y: number; rx: number; ry: number }> = [];
+    const add = (x: number, y: number, otherHuman: boolean, scale = 1): void => {
+      const r = this.ellipticalRadii(forHuman, otherHuman);
+      out.push({ x, y, rx: r.rx * scale, ry: r.ry * scale });
+    };
+    add(this.player.x, this.player.y, true);
+    add(this.localWalker.x, this.localWalker.y, this.localProfile.avatar.species === 'human');
+    for (const r of this.remoteWalkers.values()) {
+      add(r.x, r.y, r.avatar.species === 'human');
+    }
+    if (this.scene === 'subway_platform') {
+      if (this.traveler.visible) add(this.traveler.x, this.traveler.y, true);
+      if (this.commuter.visible) add(this.commuter.x, this.commuter.y, true, 0.9);
+      if (this.sub.travelerState === 'adjust' || this.sub.travelerState === 'zip') {
+        out.push({ x: this.sub.suitcase.x, y: this.sub.suitcase.y, rx: 24, ry: 14 });
+      }
+    } else if (this.scene === 'street') {
+      if (this.pedestrian.visible) add(this.pedestrian.x, this.pedestrian.y, true);
+      add(NIGHT_WORKER.x, NIGHT_WORKER.y, true);
+      out.push({ x: CHANGFEN_CART.x, y: CHANGFEN_CART.y - 2, rx: 28, ry: 16 });
+      if (this.bystander.visible) add(this.bystander.x, this.bystander.y, true, 0.85);
+    } else if (this.scene === 'last_block') {
+      for (const s of this.santas) add(s.n.x, s.n.y, true);
+    } else if (this.scene === 'building') {
+      if (this.neighbor.visible) add(this.neighbor.x, this.neighbor.y, true);
+    }
+    return out;
+  }
+
+  /**
+   * Iterative hard multi-entity isometric elliptical separation solver: keeps all
+   * ambient walkers clearly separated from each other, Jacky, live players, and
+   * scene NPCs/obstacles even while paused, clamped inside `ambientCanStand`.
+   */
+  private relaxAmbientWalkers(iterations = 4, maxShift = Infinity): void {
+    const n = this.ambientWalkers.length;
+    if (n === 0) return;
+    const before = this.ambientWalkers.map((w) => ({ x: w.x, y: w.y }));
+    this.relaxAmbientWalkersInner(iterations);
+    if (maxShift === Infinity) return;
+    for (let i = 0; i < n; i++) {
+      const w = this.ambientWalkers[i];
+      const dx = w.x - before[i].x;
+      const dy = w.y - before[i].y;
+      const m = Math.hypot(dx, dy);
+      if (m <= maxShift) continue;
+      const nx = before[i].x + (dx / m) * maxShift;
+      const ny = before[i].y + (dy / m) * maxShift;
+      if (this.ambientCanStand(nx, ny)) {
+        w.x = nx;
+        w.y = ny;
+      } else {
+        w.x = before[i].x;
+        w.y = before[i].y;
+      }
+    }
+  }
+
+  private relaxAmbientWalkersInner(iterations: number): void {
+    const n = this.ambientWalkers.length;
+
+    const tryNudge = (aw: AmbientWalkerState, dx: number, dy: number): boolean => {
+      const mag = Math.hypot(dx, dy);
+      if (mag < 1e-4) return false;
+      const base = Math.atan2(dy, dx);
+      for (const ang of [0, 0.45, -0.45, 0.95, -0.95, 1.4, -1.4]) {
+        const nx = aw.x + Math.cos(base + ang) * mag;
+        const ny = aw.y + Math.sin(base + ang) * mag;
+        if (this.ambientCanStand(nx, ny)) {
+          aw.x = nx;
+          aw.y = ny;
+          return true;
+        }
+      }
+      return false;
+    };
+
+    for (let iter = 0; iter < iterations; iter++) {
+      // 1. Pairwise ambient <-> ambient separation
+      for (let i = 0; i < n; i++) {
+        const a = this.ambientWalkers[i];
+        const aHuman = a.avatar.species === 'human';
+        for (let j = i + 1; j < n; j++) {
+          const b = this.ambientWalkers[j];
+          const { rx, ry } = this.ellipticalRadii(aHuman, b.avatar.species === 'human');
+          let dx = b.x - a.x;
+          let dy = b.y - a.y;
+          let ex = dx / rx;
+          let ey = dy / ry;
+          let ed = Math.hypot(ex, ey);
+          if (ed >= 1) continue;
+          if (ed < 1e-3) {
+            const seedAng = ((i + 1) * 1.9 + (j + 1) * 0.7) % (Math.PI * 2);
+            ex = Math.cos(seedAng);
+            ey = Math.sin(seedAng);
+            ed = 1e-3;
+          }
+          const pushFrac = (1.03 - ed) * 0.52;
+          const px = (ex / Math.max(ed, 1e-3)) * rx * pushFrac;
+          const py = (ey / Math.max(ed, 1e-3)) * ry * pushFrac;
+          const movedA = tryNudge(a, -px, -py);
+          const movedB = tryNudge(b, px, py);
+          if (!movedA && movedB) tryNudge(b, px * 0.85, py * 0.85);
+          else if (movedA && !movedB) tryNudge(a, -px * 0.85, -py * 0.85);
+        }
+      }
+
+      // 2. Ambient <-> all immovable characters & scene obstacles
+      for (let i = 0; i < n; i++) {
+        const aw = this.ambientWalkers[i];
+        const obsList = this.collectImmovableObstacles(aw.avatar.species === 'human');
+        for (const obs of obsList) {
+          let ex = (aw.x - obs.x) / obs.rx;
+          let ey = (aw.y - obs.y) / obs.ry;
+          let ed = Math.hypot(ex, ey);
+          if (ed >= 1) continue;
+          if (ed < 1e-3) {
+            const ang = (i * 1.47 + 0.5) % (Math.PI * 2);
+            ex = Math.cos(ang);
+            ey = Math.sin(ang);
+            ed = 1e-3;
+          }
+          const pushFrac = 1.03 - ed;
+          const px = (ex / Math.max(ed, 1e-3)) * obs.rx * pushFrac;
+          const py = (ey / Math.max(ed, 1e-3)) * obs.ry * pushFrac;
+          tryNudge(aw, px, py);
+        }
+      }
+    }
   }
 
   private updateAmbientWalkers(dt: number): void {
@@ -1376,13 +1609,21 @@ export class GameEngine {
     }
 
     const p = this.player;
-    const lw = this.localWalker;
     const buildingSlots: Vec2[] = [
-      { x: 168, y: 304 },
-      { x: 198, y: 326 },
-      { x: 256, y: 332 },
-      { x: 140, y: 294 },
-      { x: 230, y: 342 },
+      { x: 154, y: 298 },
+      { x: 108, y: 282 },
+      { x: 142, y: 336 },
+      { x: 244, y: 340 },
+      { x: 82, y: 314 },
+    ];
+    // Five cleanly staggered bodega-sidewalk waiting slots ordered front-to-back matching street slotDx
+    // so nobody reverses direction, overlaps pedestrian (326,266) or NIGHT_WORKER (386,246), or stacks vertically!
+    const streetWaitSlots: Vec2[] = [
+      { x: 296, y: 250 },
+      { x: 262, y: 260 },
+      { x: 228, y: 232 },
+      { x: 192, y: 232 },
+      { x: 158, y: 218 },
     ];
 
     // Trigger quiet staggered farewell emotes on the stoop when Jacky enters and looks back!
@@ -1398,13 +1639,14 @@ export class GameEngine {
       }
     }
 
+    const decayK = Math.exp(-dt * 8);
+
     for (let i = 0; i < this.ambientWalkers.length; i++) {
       const aw = this.ambientWalkers[i];
       if (aw.emoteT > 0) {
         aw.emoteT = Math.max(0, aw.emoteT - dt);
         if (aw.emoteT <= 0) aw.emote = null;
-      } else if (!this.reducedMotion && this.time >= aw.nextEmoteAt && dist(aw.x, aw.y, p.x, p.y) < 110) {
-        // Gentle, infrequent warmth emotes as they escort Jacky
+      } else if (!this.reducedMotion && this.time >= aw.nextEmoteAt && dist(aw.x, aw.y, p.x, p.y) < 120) {
         const pool: EmoteKey[] = aw.avatar.carry === 'lantern' ? ['safe', 'nod'] : ['nod', 'wave'];
         aw.emote = pool[i % pool.length];
         aw.emoteT = 2.2;
@@ -1412,8 +1654,8 @@ export class GameEngine {
       }
 
       // Compute organic escort goal around Jacky
-      const driftX = this.reducedMotion ? 0 : Math.sin(this.time * 0.7 + aw.phase) * 5;
-      const driftY = this.reducedMotion ? 0 : Math.cos(this.time * 0.55 + aw.phase * 1.2) * 3.5;
+      const driftX = this.reducedMotion ? 0 : Math.sin(this.time * 0.65 + aw.phase) * 3.5;
+      const driftY = this.reducedMotion ? 0 : Math.cos(this.time * 0.5 + aw.phase * 1.2) * 2.2;
       let tx = p.x + aw.slotDx + driftX;
       let ty = p.y + aw.slotDy + driftY;
 
@@ -1422,89 +1664,150 @@ export class GameEngine {
         tx = bs.x;
         ty = bs.y;
       } else if (this.scene === 'street') {
-        // Wait respectfully behind the curb while signal says WAIT; cross TOGETHER once WALK!
-        if (this.signalState() === 'wait' && !pointInPoly(CROSSWALK_POLY, aw.x, aw.y) && aw.x < 380) {
-          tx = Math.min(tx, 348 - (i % 3) * 14);
-          ty = Math.min(ty, 272 - (i % 2) * 8);
+        // Wait in clean staggered sidewalk slots behind the curb while signal says WAIT; cross TOGETHER on WALK!
+        if (this.signalState() === 'wait' && !pointInPoly(CROSSWALK_POLY, aw.x, aw.y) && aw.x < 368) {
+          if (p.x > 195 || tx > 298) {
+            const ws = streetWaitSlots[i % streetWaitSlots.length];
+            tx = ws.x;
+            ty = ws.y;
+          }
         }
+        // Keep trailing companions safely below the shoveled snow ridge when left of the changfen cart
+        if (aw.x < 146 && ty < 176 + Math.max(0, aw.x - 62) * 0.36 + 10) {
+          ty = 176 + Math.max(0, aw.x - 62) * 0.36 + 12;
+        }
+      } else if (this.scene === 'last_block') {
+        // Keep escort targets on the open mid-curb lane, well clear of Santas along the stoop fence
+        tx = clamp(tx, 14, 500);
+        const band = lbBand(tx);
+        ty = clamp(ty, band.top + 18, band.bot - 4);
       } else if (this.scene === 'subway_platform') {
-        // Stay comfortably near the platform floor rather than climbing off-screen
-        tx = clamp(tx, 70, 488);
-        ty = clamp(ty, 210, 344);
+        // Stay comfortably on the open platform tiles (never crowding the tactile line or off-screen)
+        tx = clamp(tx, 76, 510);
+        ty = clamp(ty, Math.max(198, 334 - tx * 0.5 + 18), 348);
       }
 
-      // Soft personal-space repulsion from Jacky, local player, and sibling ambient walkers
+      // Soft isometric elliptical personal-space repulsion from EVERY entity & obstacle
       let sepX = 0;
       let sepY = 0;
-      const pushAway = (ox: number, oy: number, minD: number, weight: number): void => {
-        const dx = aw.x - ox;
-        const dy = aw.y - oy;
-        const d = Math.hypot(dx, dy);
-        if (d > 0.01 && d < minD) {
-          const push = ((minD - d) / minD) * weight;
-          sepX += (dx / d) * push;
-          sepY += (dy / d) * push;
+      const awHuman = aw.avatar.species === 'human';
+      const pushEll = (ox: number, oy: number, rx: number, ry: number, weight: number): void => {
+        const ex = (aw.x - ox) / (rx * 1.25);
+        const ey = (aw.y - oy) / (ry * 1.25);
+        const ed = Math.hypot(ex, ey);
+        if (ed > 0.01 && ed < 1) {
+          const k = (1 - ed) * weight;
+          sepX += (ex / ed) * k * (rx / 24);
+          sepY += (ey / ed) * k * (ry / 14);
         }
       };
-      pushAway(p.x, p.y, 24, 22);
-      pushAway(lw.x, lw.y, 20, 14);
+      for (const obs of this.collectImmovableObstacles(awHuman)) {
+        pushEll(obs.x, obs.y, obs.rx, obs.ry, 22);
+      }
       for (let j = 0; j < this.ambientWalkers.length; j++) {
         if (i === j) continue;
-        pushAway(this.ambientWalkers[j].x, this.ambientWalkers[j].y, 20, 18);
+        const o = this.ambientWalkers[j];
+        const { rx, ry } = this.ellipticalRadii(awHuman, o.avatar.species === 'human');
+        pushEll(o.x, o.y, rx, ry, 20);
       }
 
       const vx = tx - aw.x + sepX;
       const vy = ty - aw.y + sepY;
       const d = Math.hypot(vx, vy);
 
-      // Pause gently when already comfortably beside Jacky and he is paused
-      const settleR = this.scene === 'building' ? 5 : p.moving ? 8 : 13;
+      // Pause gently when already comfortably at escort slot
+      const settleR = this.scene === 'building' ? 5 : p.moving ? 8 : 11;
       if (d <= settleR) {
         aw.moving = false;
-        // Turn gently toward Jacky (or the crosswalk / doorway) when paused
+        aw.vxSmooth *= decayK;
+        aw.vySmooth *= decayK;
+        aw.dirHoldT = 0;
         if (this.scene === 'building') {
           aw.dir = dirFromDelta(p.x - aw.x, p.y - aw.y, 'NE');
-        } else if (dist(aw.x, aw.y, p.x, p.y) < 120) {
-          aw.dir = p.moving ? p.dir : dirFromDelta(p.x - aw.x, p.y - aw.y, aw.dir);
+        } else {
+          // Face Jacky's travel direction when paused beside him (never snap sideways!)
+          aw.dir = p.dir;
         }
         continue;
       }
 
-      const baseAng = Math.atan2(vy, vx);
-      const speed = Math.min(aw.speed * (d > 58 ? 1.28 : 1.0), d / Math.max(dt, 0.001));
-      const step = speed * dt;
-      const angles = [0, 0.52, -0.52, 1.05, -1.05, 1.5, -1.5];
+      // Facing must always match motion (sprites only have 4 diagonal facings):
+      //  - while Jacky walks, escorts move inside a narrow cone around his heading and face it;
+      //  - otherwise they step strictly along the 2:1 floor axes.
+      const speed = aw.speed * (d > 64 ? 1.28 : 1.0);
       let moved = false;
-      for (const a of angles) {
-        const nx = aw.x + Math.cos(baseAng + a) * step;
-        const ny = aw.y + Math.sin(baseAng + a) * step;
-        if (this.ambientCanStand(nx, ny)) {
-          const md = dist(aw.x, aw.y, nx, ny);
-          aw.dir = dirFromDelta(nx - aw.x, ny - aw.y, aw.dir);
-          aw.x = nx;
-          aw.y = ny;
-          aw.moving = true;
-          aw.animTime += dt;
-          aw.stepDist += md;
-          if (aw.stepDist >= 22) {
-            aw.stepDist = 0;
-            aw.stepSide = 1 - aw.stepSide;
-            if (this.scene === 'street' && pointInPoly(SNOW_LANE_POLY, aw.x, aw.y)) {
-              const dirX = aw.dir === 'SE' || aw.dir === 'NE' ? 1 : -1;
-              const side = aw.stepSide ? 2 : -2;
-              this.st.footprints.push({ x: aw.x - 1, y: aw.y + side * 0.5 - 1, dirX, age: 0 });
-              if (this.st.footprints.length > 260) this.st.footprints.shift();
+      const commitStep = (nx: number, ny: number, dir: IsoDir, len: number): void => {
+        aw.x = nx;
+        aw.y = ny;
+        aw.dir = dir;
+        aw.moving = true;
+        aw.animTime += dt;
+        aw.dirHoldT = 0;
+        aw.stepDist += len;
+        if (aw.stepDist >= 22) {
+          aw.stepDist = 0;
+          aw.stepSide = 1 - aw.stepSide;
+          if (this.scene === 'street' && pointInPoly(SNOW_LANE_POLY, aw.x, aw.y)) {
+            const dirX = aw.dir === 'SE' || aw.dir === 'NE' ? 1 : -1;
+            const side = aw.stepSide ? 2 : -2;
+            this.st.footprints.push({ x: aw.x - 1, y: aw.y + side * 0.5 - 1, dirX, age: 0 });
+            if (this.st.footprints.length > 260) this.st.footprints.shift();
+          }
+        }
+        moved = true;
+      };
+      const heading: IsoDir | null = this.scene !== 'building' && p.moving ? p.dir : null;
+      let headingHold = false;
+      if (heading) {
+        const cv = coneVector(vx, vy, heading);
+        if (cv) {
+          const ml = Math.hypot(cv.x, cv.y);
+          const len = Math.min(speed * dt, ml);
+          for (const t of [1, 0.6, 0.3]) {
+            const nx = aw.x + (cv.x / ml) * len * t;
+            const ny = aw.y + (cv.y / ml) * len * t;
+            if (this.ambientCanStand(nx, ny)) {
+              commitStep(nx, ny, heading, len * t);
+              break;
             }
           }
-          moved = true;
+          if (!moved) {
+            // Blocked inside the cone: walk straight along the heading if possible
+            const H = isoUnit(heading);
+            const nx = aw.x + H.x * len;
+            const ny = aw.y + H.y * len;
+            if (this.ambientCanStand(nx, ny)) commitStep(nx, ny, heading, len);
+          }
+        } else {
+          headingHold = true; // slot is beside/behind: wait facing the way everyone walks
+        }
+      }
+      if (!moved && !headingHold && !heading) {
+        const iso = isoComponents(vx, vy);
+        const pref = pickIsoAxis(aw.axis, iso.a, iso.b);
+        const order: IsoAxis[] = pref === 'u' ? ['u', 'w'] : ['w', 'u'];
+        for (const ax of order) {
+          const comp = ax === 'u' ? iso.a : iso.b;
+          if (Math.abs(comp) < 0.6) continue;
+          const unit = ax === 'u' ? ISO_U : ISO_W;
+          const sgn = Math.sign(comp);
+          const step = Math.min(speed * dt, Math.abs(comp));
+          const nx = aw.x + unit.x * sgn * step;
+          const ny = aw.y + unit.y * sgn * step;
+          if (!this.ambientCanStand(nx, ny)) continue;
+          aw.axis = ax;
+          commitStep(nx, ny, isoDirFor(ax, sgn), step);
           break;
         }
       }
       if (!moved) {
         aw.moving = false;
-        aw.dir = dirFromDelta(p.x - aw.x, p.y - aw.y, aw.dir);
+        aw.dir = this.scene === 'building' ? dirFromDelta(p.x - aw.x, p.y - aw.y, 'NE') : p.dir;
       }
     }
+
+    // Hard multi-entity post-step relaxation: guarantees zero overlap even when paused or converging!
+    this.relaxAmbientWalkers(2, 0.1);
   }
 
   private emitRoster(): void {
@@ -1545,7 +1848,20 @@ export class GameEngine {
 
   public setMoveInput(dx: number, dy: number): void {
     const len = Math.hypot(dx, dy);
-    const next = len > 1 ? { x: dx / len, y: dy / len } : { x: dx, y: dy };
+    let next = len > 1 ? { x: dx / len, y: dy / len } : { x: dx, y: dy };
+    if (len > 0.05) {
+      // Straight up/down has no matching sprite facing: lean it onto the iso diagonal on the side
+      // the walker already faces, so feet and facing always agree.
+      const ang = (Math.atan2(next.y, next.x) * 180) / Math.PI;
+      const off = Math.min(...[26.57, 153.43, -26.57, -153.43].map((g) => Math.abs(((ang - g + 540) % 360) - 180)));
+      if (off > 40) {
+        const m = Math.min(1, Math.hypot(next.x, next.y));
+        const faceRight = this.controlled().dir === 'SE' || this.controlled().dir === 'NE';
+        const sx = faceRight ? 1 : -1;
+        const sy = next.y >= 0 ? 1 : -1;
+        next = { x: sx * ISO_U.x * m, y: sy * ISO_U.y * m };
+      }
+    }
     if (next.x !== this.moveInput.x || next.y !== this.moveInput.y) this.slideSide = 0;
     this.moveInput = next;
     if (len > 0.05) {
@@ -1756,9 +2072,9 @@ export class GameEngine {
     this.transition = null;
     this.fade = 0;
     this.player = {
-      x: 236,
-      y: 252,
-      dir: 'SE',
+      x: 162,
+      y: 298,
+      dir: 'NE',
       moving: false,
       anim: 0,
       outfit: 'coat',
@@ -1785,8 +2101,9 @@ export class GameEngine {
     };
     this.localWalker = {
       ...this.player,
-      x: 184,
-      y: 248,
+      x: 118,
+      y: 326,
+      dir: 'NE',
       hasBag: false,
       umbrellaOpen: this.localProfile.avatar.carry === 'umbrella',
       emote: null,
@@ -1827,8 +2144,9 @@ export class GameEngine {
     this.traveler = makeNpc('traveler', 'traveler', 454, 248, true);
     this.traveler.dir = 'SW';
     this.traveler.carry = 'suitcase';
-    this.commuter = makeNpc('commuter', 'santaHatless', 196, 296);
-    this.commuter.speed = 44;
+    // Walks away down-left (SW): the shopper sheet has a real walk cycle and faces left
+    this.commuter = makeNpc('commuter', 'shopper', 334, 336, true);
+    this.commuter.speed = 40;
     this.commuterBlockT = 0;
     this.commuterPassT = 0;
     this.commuter.state = 'wait';
@@ -1838,8 +2156,8 @@ export class GameEngine {
       phase: 'cars',
       footprints: [],
       cars: [
-        { kind: 'taxi', s: 120, speed: 66, braked: false },
-        { kind: 'car', s: -150, speed: 62, braked: false },
+        { kind: 'taxi', s: 135, speed: 54, braked: false },
+        { kind: 'car', s: 460, speed: 66, braked: false },
       ],
       catAwake: 0,
       catPetted: false,
@@ -1851,7 +2169,9 @@ export class GameEngine {
       zongziStarted: false,
       zongziSoundPlayed: false,
     };
-    this.pedestrian = makeNpc('pedestrian', 'santaHatless', 330, 262);
+    // Crosses down-right (SE): the beard-Santa sheet has a walk cycle and faces right
+    this.pedestrian = makeNpc('pedestrian', 'santaBeard', 326, 266);
+    this.pedestrian.avatar = STREET_CROSSER;
     this.pedestrian.state = 'wait';
     this.pedestrian.speed = 33;
     this.bystander = makeNpc('bystander', 'santaSweater', 532, 194, true);
@@ -1877,6 +2197,7 @@ export class GameEngine {
     this.ap = {
       greetT: -1,
       greeted: false,
+      ackDone: false,
       bagGiven: false,
       slippersOut: 0,
       snowOnMat: 0,
@@ -1902,12 +2223,19 @@ export class GameEngine {
     this.partner.visible = false;
     this.child = makeNpc('child', 'child', 0, 0);
     this.child.visible = false;
+    this.partner.avatar = FAMILY_PARTNER_WALK;
+    this.partner.avatarWhenMoving = true;
+    this.child.avatar = FAMILY_CHILD_WALK;
+    this.child.avatarWhenMoving = true;
 
     this.lb = { hatReturned: false, hatFlyT: -1, hatOnHead: false, quietHumPlayed: false };
     this.santas = SANTA_CREW.map((c, i) => {
       const n = makeNpc(`santa_${i}`, c.sprite, c.home.x, c.home.y);
       n.dir = c.sprite === 'santaHatless' ? 'SW' : i % 2 === 0 ? 'SE' : 'SW';
       n.speed = 46;
+      // Their sheets only face the camera, so walking them sideways looked wrong: the two who
+      // walk a stretch with Jacky use the 4-direction neighbor rig in matching Christmas sweaters.
+      if (c.walkTo) n.avatar = c.sprite === 'santaBeard' ? SANTA_WALKER_GREEN : SANTA_WALKER_STRIPE;
       return {
         n,
         home: { ...c.home },
@@ -1934,14 +2262,20 @@ export class GameEngine {
     const p = this.player;
     switch (scene) {
       case 'subway_platform':
-        p.x = 236;
-        p.y = 252;
-        p.dir = 'SE';
+        p.x = 162;
+        p.y = 298;
+        p.dir = 'NE';
         break;
       case 'street':
         p.x = 10;
         p.y = 150;
         p.dir = 'SE';
+        this.st.cycleT = 0;
+        this.st.phase = 'cars';
+        this.st.cars = [
+          { kind: 'taxi', s: 135, speed: 54, braked: false },
+          { kind: 'car', s: 460, speed: 66, braked: false },
+        ];
         break;
       case 'last_block':
         p.x = 10;
@@ -1954,6 +2288,7 @@ export class GameEngine {
         p.dir = 'SE';
         break;
       case 'apartment':
+        if (p.coatSnow < 0.35 && !this.capture) p.coatSnow = 0.45;
         this.setupApartmentDoor();
         break;
       case 'title':
@@ -1983,10 +2318,17 @@ export class GameEngine {
     const L = this.assets.apartmentLayout;
     const p = this.player;
     this.apartmentPhase = 'door';
-    p.x = L.door.x - 1;
-    p.y = L.door.y + 3;
+    p.x = L.door.x - 5;
+    p.y = L.door.y - 3;
     p.dir = 'SE';
     this.ap.greetT = 0;
+    this.ap.greeted = false;
+    this.ap.ackDone = false;
+    this.ap.greetSounded = false;
+    this.ap.bagGiven = false;
+    this.ap.brushed = false;
+    this.ap.slippersOut = 0;
+    this.ap.snowOnMat = 0;
     this.ap.insideDoor = 0;
     this.ap.muffled = false;
     for (const [n, at] of [
@@ -3064,7 +3406,8 @@ export class GameEngine {
     // Escape hatch: never trapped inside a dynamic blocker
     if (!this.canStand(p.x, p.y) && this.staticWalkable(p.x + d0.x, p.y + d0.y)) return d0;
 
-    const ANG = [0.3, 0.55, 0.8, 1.05, 1.3, 1.5];
+    // Companion avatars only take shallow deflections, so their facing always matches their feet
+    const ANG = this.companionMode ? [0.3, 0.55] : [0.3, 0.55, 0.8, 1.05, 1.3, 1.5];
     const firstFree = (side: number, x: number, y: number, l: number): number => {
       for (let i = 0; i < ANG.length; i++) {
         const d = at(side * ANG[i], l);
@@ -3227,6 +3570,21 @@ export class GameEngine {
 
   private moveJackyLocally(tx: number, ty: number, speed: number, dt: number): boolean {
     const p = this.player;
+    if (this.scene === 'apartment') {
+      // Split an off-diagonal leg into two diagonal legs (SE/NW first, then NE/SW)
+      const c = isoComponents(tx - p.x, ty - p.y);
+      if (Math.abs(c.a) > 2 && Math.abs(c.b) > 2) {
+        const mx = tx - ISO_W.x * c.b;
+        const my = ty - ISO_W.y * c.b;
+        this.moveJackyLocallyStraight(mx, my, speed, dt);
+        return false;
+      }
+    }
+    return this.moveJackyLocallyStraight(tx, ty, speed, dt);
+  }
+
+  private moveJackyLocallyStraight(tx: number, ty: number, speed: number, dt: number): boolean {
+    const p = this.player;
     const dx = tx - p.x;
     const dy = ty - p.y;
     const d = Math.hypot(dx, dy);
@@ -3331,41 +3689,44 @@ export class GameEngine {
       if (this.mpJacky.stage === 'start') {
         if (this.sceneTime >= 2.0) this.mpJacky.stage = 'walk_to_mandarin';
       } else if (this.mpJacky.stage === 'walk_to_mandarin') {
-        if (this.moveJackyLocally(296, 250, 42 * pace, dt)) {
+        if (this.moveJackyLocally(266, 270, 42 * pace, dt)) {
           w.mandarinRolled = true;
-          w.mandarinPos = { x: 344, y: 278 };
+          w.mandarinPos = { x: 318, y: 256 };
           this.mpJacky.stage = 'mandarin_pause';
           this.localStageStartT = this.sceneTime;
         }
       } else if (this.mpJacky.stage === 'mandarin_pause') {
         p.moving = false;
-        p.dir = 'SE';
+        p.dir = 'NE';
         this.settleWalk(dt, p);
         if (w.mandarinReturned || this.sceneTime - this.localStageStartT >= 7.5) {
           w.mandarinReturned = true;
           this.mpJacky.stage = 'walk_bottleneck';
         }
       } else if (this.mpJacky.stage === 'walk_bottleneck') {
-        const midY = w.subwayMadeRoom ? 250 : 272;
-        if (this.moveJackyLocally(416, midY, 44 * pace, dt)) {
+        const tx = w.subwayMadeRoom ? 378 : 436;
+        const ty = w.subwayMadeRoom ? 224 : 268;
+        if (this.moveJackyLocally(tx, ty, 44 * pace, dt)) {
           this.mpJacky.stage = 'walk_stairs';
         }
       } else if (this.mpJacky.stage === 'walk_stairs') {
-        if (this.moveJackyLocally(488, 224, 46 * pace, dt)) {
+        const sx = w.subwayMadeRoom ? 456 : 520;
+        const sy = w.subwayMadeRoom ? 214 : 244;
+        if (this.moveJackyLocally(sx, sy, 46 * pace, dt)) {
           this.beginTransition('street');
         }
       }
     } else if (this.scene === 'street') {
-      const cycle = this.sceneTime % 18;
+      const cycle = this.sceneTime % 19;
       const isWalk = this.sceneTime >= w.crosswalkForceWalkAt || cycle >= 10.5;
       w.signal = isWalk ? 'walk' : 'wait';
       if (p.moving && !umbrellaNear && p.x > 110 && p.x < 405) {
         p.coatSnow = clamp(p.coatSnow + dt * 0.16, 0, 1);
       }
       if (this.mpJacky.stage === 'walk_curb') {
-        if (this.moveJackyLocally(264, 236, 40 * pace, dt)) this.mpJacky.stage = 'walk_to_corner';
+        if (this.moveJackyLocally(264, 238, 40 * pace, dt)) this.mpJacky.stage = 'walk_to_corner';
       } else if (this.mpJacky.stage === 'walk_to_corner') {
-        if (this.moveJackyLocally(366, 266, 42 * pace, dt)) this.mpJacky.stage = 'wait_crosswalk';
+        if (this.moveJackyLocally(358, 260, 42 * pace, dt)) this.mpJacky.stage = 'wait_crosswalk';
       } else if (this.mpJacky.stage === 'wait_crosswalk') {
         p.moving = false;
         p.dir = 'SE';
@@ -3379,7 +3740,7 @@ export class GameEngine {
     } else if (this.scene === 'last_block') {
       if (p.moving && !umbrellaNear) p.coatSnow = clamp(p.coatSnow + dt * 0.08, 0, 1);
       if (this.mpJacky.stage === 'walk_block') {
-        if (this.moveJackyLocally(232, 236, 40 * pace, dt)) {
+        if (this.moveJackyLocally(234, 240, 40 * pace, dt)) {
           this.mpJacky.stage = 'santacon_pause';
           this.localStageStartT = this.sceneTime;
         }
@@ -3391,9 +3752,9 @@ export class GameEngine {
           this.mpJacky.stage = 'walk_past_tree';
         }
       } else if (this.mpJacky.stage === 'walk_past_tree') {
-        if (this.moveJackyLocally(432, 314, 42 * pace, dt)) this.mpJacky.stage = 'walk_to_stoop';
+        if (this.moveJackyLocally(434, 314, 42 * pace, dt)) this.mpJacky.stage = 'walk_to_stoop';
       } else if (this.mpJacky.stage === 'walk_to_stoop') {
-        if (this.moveJackyLocally(506, 312, 42 * Math.max(0.75, pace), dt)) {
+        if (this.moveJackyLocally(504, 314, 42 * Math.max(0.75, pace), dt)) {
           this.beginTransition('building');
         }
       }
@@ -3468,14 +3829,14 @@ export class GameEngine {
 
     this.localAptStepT += dt;
     if (this.localAptStep === 0) {
-      // Wait a quiet half-beat after greeting before walking to coat hook
-      if (this.localAptStepT >= 0.45) {
+      // Unhurried quiet beat after the doorway greeting before stepping to the coat hook
+      if (this.localAptStepT >= 0.6) {
         this.localAptStep = 1;
         this.localAptStepT = 0;
       }
     } else if (this.localAptStep === 1) {
       if (!ap.coatHung) {
-        if (this.moveJackyLocally(L.coatHook.x + 4, 226, 36, dt)) {
+        if (this.moveJackyLocally(L.coatHook.x + 4, 226, 34, dt)) {
           this.hangCoat();
           this.localAptStep = 2;
           this.localAptStepT = 0;
@@ -3484,9 +3845,10 @@ export class GameEngine {
         this.localAptStep = 2;
       }
     } else if (this.localAptStep === 2) {
+      if (this.localAptStepT < 0.25) return;
       if (!ap.slippersOn) {
         const sp = this.slipperSpot();
-        if (this.moveJackyLocally(sp.x - 4, sp.y - 2, 36, dt)) {
+        if (this.moveJackyLocally(sp.x - 4, sp.y - 2, 34, dt)) {
           this.changeSlippers();
           this.localAptStep = 3;
           this.localAptStepT = 0;
@@ -3495,8 +3857,9 @@ export class GameEngine {
         this.localAptStep = 3;
       }
     } else if (this.localAptStep === 3) {
+      if (this.localAptStepT < 0.35) return;
       if (!ap.chairPulled) {
-        if (this.moveJackyLocally(L.chairTucked.x + 18, L.chairTucked.y + 14, 38, dt)) {
+        if (this.moveJackyLocally(L.chairTucked.x + 18, L.chairTucked.y + 14, 34, dt)) {
           this.pullChair();
           this.localAptStep = 4;
           this.localAptStepT = 0;
@@ -3505,7 +3868,7 @@ export class GameEngine {
         this.localAptStep = 4;
       }
     } else if (this.localAptStep === 4) {
-      if (ap.chairPull >= 0.99 && !ap.seated && ap.sitT < 0) {
+      if (ap.chairPull >= 0.99 && this.localAptStepT >= 0.25 && !ap.seated && ap.sitT < 0) {
         this.sitDown();
         this.localAptStep = 5;
       }
@@ -3528,11 +3891,11 @@ export class GameEngine {
     c.t += dt;
     if (c.state === 'wait' && c.t > 0.2) {
       c.state = 'walk';
-      // Heads for the far exit at the other end of the platform (never crowds the stairs)
+      // Heads along the foreground edge toward the far exit (never crowds Jacky or companions)
       c.path = [
-        { x: 120, y: 330 },
-        { x: 60, y: 362 },
-        { x: -20, y: 400 },
+        { x: 254, y: 354 },
+        { x: 170, y: 378 },
+        { x: 80, y: 404 },
       ];
     }
     if (c.state === 'walk') {
@@ -3633,6 +3996,8 @@ export class GameEngine {
     const pedOnCross =
       pointInPoly(CROSSWALK_POLY, p.x, p.y) ||
       (this.companionMode && pointInPoly(CROSSWALK_POLY, this.localWalker.x, this.localWalker.y)) ||
+      (this.companionMode && this.ambientWalkers.some((aw) => pointInPoly(CROSSWALK_POLY, aw.x, aw.y))) ||
+      (this.companionMode && Array.from(this.remoteWalkers.values()).some((r) => pointInPoly(CROSSWALK_POLY, r.x, r.y))) ||
       pointInPoly(CROSSWALK_POLY, this.pedestrian.x, this.pedestrian.y);
     if (this.companionMode) {
       if (this.mpWorld.signal === 'walk' && s.phase !== 'walk') {
@@ -3659,19 +4024,22 @@ export class GameEngine {
     const sig = this.signalState();
     s.lastSignal = sig;
 
-    // Cars stop cleanly behind the crosswalk unless they have green
+    // Cars stop cleanly behind the crosswalk unless they have green; the iconic yellow cab
+    // pulls up cleanly to CAR_STOP_S and waits patiently as Jacky approaches the corner and crosses!
     const carsMayGo = s.phase === 'cars' && !pedOnCross;
+    const jackyNearCorner = !this.capture && p.x > 130 && p.x < 525;
     const sorted = [...s.cars].sort((a, b) => b.s - a.s);
     for (let i = 0; i < sorted.length; i++) {
       const car = sorted[i];
       const ahead = i > 0 ? sorted[i - 1] : null;
-      let target = 68;
+      let target = car.kind === 'taxi' ? 60 : 66;
       let limit = Infinity;
-      if (!carsMayGo && car.s <= CAR_STOP_S + 2) limit = CAR_STOP_S;
-      if (ahead && ahead.s > car.s) limit = Math.min(limit, ahead.s - 98);
+      const cabYields = car.kind === 'taxi' && (jackyNearCorner || this.sceneTime > 1.8) && p.x < 525;
+      if ((!carsMayGo || cabYields) && car.s <= CAR_STOP_S + 4) limit = CAR_STOP_S;
+      if (ahead && ahead.s > car.s) limit = Math.min(limit, ahead.s - 128);
       const gap = limit - car.s;
       // Constant gentle deceleration profile (~26 px/s^2): cars roll to a stop, never jolt
-      if (gap < 120) target = Math.min(68, Math.sqrt(2 * 26 * Math.max(0, gap)));
+      if (gap < 120) target = Math.min(target, Math.sqrt(2 * 26 * Math.max(0, gap)));
       if (gap <= 0.5) target = 0;
       if (target < car.speed - 1 && car.speed > 20 && !car.braked && gap < 90) {
         car.braked = true; // eases to a stop (no brake squeal: nothing startles on the way home)
@@ -3680,8 +4048,8 @@ export class GameEngine {
       car.speed += clamp(target - car.speed, -34 * dt, 30 * dt);
       car.s += car.speed * dt;
       if (car.s > CAR_END_S) {
-        car.s = -60 - this.rng() * 80;
-        car.speed = 66;
+        car.s = -180 - this.rng() * 100;
+        car.speed = 64;
       }
     }
 
@@ -3973,26 +4341,28 @@ export class GameEngine {
         this.tensionTarget = Math.min(this.tensionTarget, 0.82);
       }
       if (s.wState === 'walk' && s.walkTo) {
-        // Going his way: on the building side, one a little ahead and one a little behind,
-        // never closer than ~14 px and never across his path; they stop at their own stoop
+        // Going his way: hugging the building-side lane cleanly clear of Jacky and companions
         const goal = s.walkTo;
-        let tx = p.x + AX * s.slot.x + NX * 20;
-        let ty = p.y + AY * s.slot.x + NY * 20;
+        let tx = p.x + AX * s.slot.x + NX * 26;
+        let ty = p.y + AY * s.slot.x + NY * 26;
         const band = lbBand(tx);
-        ty = Math.max(band.top - 2, ty);
+        ty = clamp(ty, band.top - 1, band.top + 8);
         if (tx >= goal.x) {
           tx = goal.x;
           ty = goal.y;
         }
         tx = Math.max(tx, n.x); // only ever onward
-        const dx = tx - n.x;
-        const dy = ty - n.y;
-        const d = Math.hypot(dx, dy);
+        const d = Math.hypot(tx - n.x, ty - n.y);
         const v = Math.min(Math.max(pSpeed + d * 2.2, d > 4 ? 26 : 0), 64) * dt; // catch up, then keep his pace
-        if (d > 0.3 && v > 0) {
-          const k = Math.min(1, v / d);
-          n.x += dx * k;
-          n.y += dy * k;
+        const frontHeading = p.moving && (p.dir === 'SE' || p.dir === 'SW');
+        const cvS = frontHeading ? coneVector(tx - n.x, ty - n.y, p.dir, 0.4) : null;
+        if (!cvS && frontHeading && tx >= goal.x) {
+          s.wState = 'stopped';
+        } else if (cvS && v > 0 && cvS.y >= -0.2 * Math.abs(cvS.x)) {
+          const ml = Math.hypot(cvS.x, cvS.y);
+          const st = Math.min(v, ml);
+          n.x += (cvS.x / ml) * st;
+          n.y += (cvS.y / ml) * st;
         }
         if (tx === goal.x && dist(n.x, n.y, goal.x, goal.y) < 1.2) {
           n.x = goal.x;
@@ -4000,25 +4370,23 @@ export class GameEngine {
           s.wState = 'stopped';
         }
       } else if (s.wState === 'home') {
-        // Make room before he arrives: anyone near his line steps toward the building
-        // until there is a clear lane (>= 24 px) on his path, then just stands there
+        // Already framed cleanly near the brownstone fence; a subtle step aside keeps the lane wide open
         if (relA > -16 && relA < 64 && dJ < 72) {
-          const need = clamp(26 - relN, 0, 32);
+          const need = clamp(24 - relN, 0, 8);
           s.yieldK = Math.max(s.yieldK, need);
         }
-        const cur = Math.hypot(n.x - s.home.x, n.y - s.home.y);
-        const next = Math.min(s.yieldK, cur + dt * 30); // ~0.5 s for a full step aside
-        n.x = s.home.x + NX * next;
-        n.y = s.home.y + NY * next;
+        // Stay put (front-facing sprites cannot step up-right without moonwalking)
+        n.x = s.home.x;
+        n.y = s.home.y;
       }
       const moved = dist(ox, oy, n.x, n.y);
       n.moving = moved > 0.12 * dt * 60;
       if (moved > 0.01) {
         n.anim += moved;
-        if (s.wState === 'walk') n.dir = dirFromDelta(n.x - ox, n.y - oy, n.dir);
+        n.dir = s.wState === 'walk' && p.moving ? p.dir : dirFromDelta(n.x - ox, n.y - oy, n.dir);
       }
       if (s.wState === 'stopped') {
-        n.dir = 'NE'; // facing their own stoop
+        n.dir = 'SE'; // front-facing sprite: settle facing the street
       } else if (!n.moving && s.wState === 'home' && dJ < 80) {
         n.dir = p.x >= n.x ? 'SE' : 'SW'; // a glance at the passer-by
       }
@@ -4068,16 +4436,19 @@ export class GameEngine {
       this.sound.playKeysReach?.();
     }
     if (t >= G_DOOR && ap.insideDoor < 1) {
-      if (ap.insideDoor <= 0) this.sound.playDoorLatch?.();
-      ap.insideDoor = clamp((t - G_DOOR) / 0.5, 0.001, 1);
+      if (ap.insideDoor <= 0) {
+        this.sound.playDoorLatch?.();
+        this.sound.playDoorSwing?.();
+      }
+      ap.insideDoor = clamp((t - G_DOOR) / 0.55, 0.001, 1);
     }
-    // He steps in over the threshold
-    if (t >= G_STEP && t < G_STEP + 0.75) {
-      const q = easeInOut((t - G_STEP) / 0.75);
+    // He steps gently over the threshold into the warm light
+    if (t >= G_STEP && t < G_STEP + 0.8) {
+      const q = easeInOut((t - G_STEP) / 0.8);
       const ox = p.x;
       const oy = p.y;
-      p.x = lerp(L.door.x - 1, L.door.x + 8, q);
-      p.y = lerp(L.door.y + 3, L.door.y + 9, q);
+      p.x = lerp(L.door.x - 5, L.door.x + 8, q);
+      p.y = lerp(L.door.y - 3, L.door.y + 9, q);
       const moved = dist(ox, oy, p.x, p.y);
       p.moving = true;
       p.dir = 'SE';
@@ -4086,12 +4457,24 @@ export class GameEngine {
       p.moving = false;
       this.settleWalk(dt, p);
     }
-    // A held beat in the doorway, then 回来啦。
+    // A warm held beat in the doorway, then 回来啦。
     if (t >= G_GREET && !ap.greetSounded) {
       ap.greetSounded = true;
+      par.nodT = 0.7;
       this.sound.playDoorGreeting?.();
-      this.tensionTarget = Math.min(this.tensionTarget, 0.5);
-      if (!this.capture) this.showLine('greet', 3.2);
+      this.tensionTarget = Math.min(this.tensionTarget, 0.55);
+      if (!this.capture) this.showLine('greet', 2.4);
+    }
+    if (t >= G_SLIPPERS) {
+      if (ap.slippersOut <= 0) this.sound.playSoftPop?.();
+      ap.slippersOut = clamp((t - G_SLIPPERS) / 0.65, 0.001, 1);
+    }
+    // Jacky nods softly (嗯。) as he hands over the paper bag of mandarins
+    if (t >= G_ACK && !ap.ackDone) {
+      ap.ackDone = true;
+      p.nodT = 0.9;
+      this.tensionTarget = Math.min(this.tensionTarget, 0.45);
+      if (!this.capture) this.showLine('ack', 1.7);
     }
     if (t >= G_BAG && !ap.bagGiven) {
       ap.bagGiven = true;
@@ -4099,16 +4482,12 @@ export class GameEngine {
       par.carry = 'bag';
       this.sound.playPaperRustle?.();
     }
-    if (t >= G_SLIPPERS) {
-      if (ap.slippersOut <= 0) this.sound.playSoftPop?.();
-      ap.slippersOut = clamp((t - G_SLIPPERS) / 0.6, 0.001, 1);
-    }
     if (t >= G_BRUSH && p.coatSnow > 0 && !ap.brushed) {
       if (p.brushT < 0) {
         p.brushT = 0;
         this.sound.playSnowBrush?.();
       }
-      const shed = Math.min(p.coatSnow, dt * 1.4);
+      const shed = Math.min(p.coatSnow, dt * 1.15);
       p.coatSnow -= shed;
       ap.snowOnMat = clamp(ap.snowOnMat + shed, 0, 1);
       if (p.coatSnow <= 0.001) {
@@ -4116,7 +4495,8 @@ export class GameEngine {
         ap.brushed = true;
       }
     }
-    if (p.brushT > 0.8) p.brushT = -1;
+    if (p.brushT > 0.9) p.brushT = -1;
+    par.nodT = Math.max(0, par.nodT - dt);
     par.dir = 'SW';
     ch.dir = 'SW';
     if (t >= G_DONE && !ap.greeted) {
@@ -4205,16 +4585,16 @@ export class GameEngine {
   }
 
   private bowlSlideT(): number {
-    return this.ap.dinnerT < 0 ? 0 : easeOutCubic(this.ap.dinnerT / 0.7);
+    return this.ap.dinnerT < 0 ? 0 : easeOutCubic(this.ap.dinnerT / 0.85);
   }
 
   private dinnerStage(): number {
     const t = this.ap.dinnerT;
     if (t < 0) return 0;
-    if (t < 0.75) return 1; // bowl slides closer
-    if (t < 1.2) return 2; // chopsticks arrive
-    if (t < 1.85) return 3; // blows on the steam
-    if (t < 2.5) return 4; // first warm mouthful, shoulders settle
+    if (t < 0.9) return 1; // steaming bowl slides gently closer
+    if (t < 1.35) return 2; // chopsticks arrive
+    if (t < 2.25) return 3; // blows softly on the steam
+    if (t < 3.4) return 4; // first warm mouthful, warm exhale, shoulders drop to rest
     return 5; // open-ended living dinner
   }
 
@@ -4290,27 +4670,30 @@ export class GameEngine {
       const f = ap.dinnerFlags;
       if (!f.bowl && t >= 0.05) {
         f.bowl = true;
-        this.sound.playCeramicBowl?.();
+        const bowlFn = (this.sound as { playBowlPlace?: () => void }).playBowlPlace;
+        if (typeof bowlFn === 'function') bowlFn.call(this.sound);
+        else this.sound.playCeramicBowl?.();
       }
-      if (!f.chop && t >= 0.8) {
+      if (!f.chop && t >= 0.95) {
         f.chop = true;
         this.sound.playChopsticks?.();
       }
-      if (!f.line && t >= 1.0) {
+      if (!f.line && t >= 1.15) {
         f.line = true;
-        if (!this.capture) this.showLine('dinner', 3.4);
+        if (!this.capture) this.showLine('dinner', 3.6);
       }
-      if (!f.blow && t >= 1.3) {
+      if (!f.blow && t >= 1.45) {
         f.blow = true;
         this.sound.playSoftBlow?.();
       }
-      if (!f.bite && t >= 1.95) {
+      if (!f.bite && t >= 2.3) {
         f.bite = true;
       }
-      p.tension = t < 1.9 ? Math.max(0.86, Math.min(1, p.tension)) : 0.86 * (1 - easeInOut((t - 1.9) / 0.55));
+      // Tension holds gently until his first warm bite, then melts smoothly all the way to 0
+      p.tension = t < 2.25 ? Math.max(0.86, Math.min(1, p.tension)) : 0.86 * (1 - easeInOut((t - 2.25) / 1.1));
       this.tensionTarget = p.tension;
-      this.sound.setDinnerWarmth?.(clamp((t - 0.3) / 2.6, 0, 1) * 0.9);
-      if (t >= 2.5 && !this.dinnerReached) this.dinnerReached = true;
+      this.sound.setDinnerWarmth?.(clamp((t - 0.25) / 3.0, 0, 1) * 0.95);
+      if (t >= 3.2 && !this.dinnerReached) this.dinnerReached = true;
       if (!this.capture && t >= 6.5 && !this.dedicationShown) {
         this.dedicationShown = true;
         this.cb.onDedicationChange(true, true);
@@ -4322,7 +4705,7 @@ export class GameEngine {
   // Text callbacks (subtitles, hints, discoveries)
   // -------------------------------------------------------------------------
 
-  private showLine(id: 'greet' | 'dinner' | 'thanks', seconds: number, silent = false): void {
+  private showLine(id: 'greet' | 'ack' | 'dinner' | 'thanks', seconds: number, silent = false): void {
     const line = dialogLine(id, this.lang);
     this.subtitle = { speaker: line.speaker, text: line.text, translation: line.translation, until: this.time + Math.max(0.2, seconds) };
     this.subtitleKey = id;
@@ -4486,17 +4869,17 @@ export class GameEngine {
     };
     switch (shot) {
       case 1: {
-        // Subway platform: mid-stride SE with the mandarin bag as the train departs
+        // Subway platform: mid-stride NE along the tiles with the mandarin bag as the train departs
         this.enterScene('subway_platform');
-        p.x = 206;
-        p.y = 240;
-        p.dir = 'SE';
+        p.x = 162;
+        p.y = 298;
+        p.dir = 'NE';
         this.sub.trainSoundPlayed = true;
         this.sound.playTrainDepart?.(); // the montage soundtrack records setup-time calls
         this.sub.travelerNoticed = false;
         this.sub.trainT = 1.5;
         pre(22, (i) => {
-          if (i >= 8) this.setMoveInput(0.9, 0.44);
+          if (i >= 8) this.setMoveInput(0.89, -0.45);
         });
         break;
       }
@@ -4568,6 +4951,7 @@ export class GameEngine {
         p.coatSnow = 0;
         this.ap.greetT = 3;
         this.ap.greeted = true;
+        this.ap.ackDone = true;
         this.ap.greetSounded = true;
         this.ap.bagGiven = true;
         this.ap.brushed = true;
@@ -4615,7 +4999,7 @@ export class GameEngine {
   private applyCaptureScript(_f: number): void {
     switch (this.captureShot) {
       case 1:
-        this.setMoveInput(0.9, 0.44);
+        this.setMoveInput(0.89, -0.45);
         break;
       case 2:
         this.setMoveInput(0.92, 0.42);
@@ -4812,7 +5196,7 @@ export class GameEngine {
    * postcard PNG of the current scene — zero HUD controls, action pills, focus
    * rings, room codes, or overlapping nameplates.
    */
-  public renderPostcardCanvas(): HTMLCanvasElement {
+  public renderPostcardCanvas(dedicationAlpha = 1, opts: { jackyTag?: number } = {}): HTMLCanvasElement {
     const scale = 3;
     const out = document.createElement('canvas');
     out.width = WORLD_W * scale;
@@ -4858,28 +5242,25 @@ export class GameEngine {
       octx.drawImage(snap, 0, 0, WORLD_W, WORLD_H, 0, 0, out.width, out.height);
     }
 
-    // At the family dinner ending, set the quiet dedication softly along the bottom brick margin.
-    if (this.scene === 'apartment' && this.ap.seated) {
-      const s = STRINGS[this.lang];
-      const grd = octx.createLinearGradient(0, out.height - 220, 0, out.height);
-      grd.addColorStop(0, 'rgba(8, 11, 20, 0)');
-      grd.addColorStop(0.55, 'rgba(8, 11, 20, 0.72)');
-      grd.addColorStop(1, 'rgba(8, 11, 20, 0.92)');
-      octx.fillStyle = grd;
-      octx.fillRect(0, out.height - 220, out.width, 220);
+    // Jacky's name, set on a small ink-lacquer plaque above his head (video: opening beat only).
+    const tagA = clamp(opts.jackyTag ?? 0, 0, 1);
+    if (tagA > 0.01 && this.scene !== 'apartment' && this.scene !== 'title') {
+      const S = out.width / WORLD_W;
+      const cx = Math.round(this.player.x * S);
+      const bottom = Math.round((this.player.y - 62) * S) - 6;
+      drawInkPlaque(octx, cx, bottom, tagA, [
+        { text: '梁杰财', font: '600 34px "TWH Serif", "Noto Serif SC", "Songti SC", serif', color: '#fbf1dc', tracking: 6 },
+        { text: 'JACKY', font: '600 17px "TWH Serif", Georgia, serif', color: '#e8c27a', tracking: 5 },
+      ], { pointer: true, padX: 26, padY: 14, gap: 6 });
+    }
 
-      octx.save();
-      octx.textAlign = 'center';
-      octx.textBaseline = 'middle';
-      octx.shadowColor = 'rgba(8, 11, 20, 0.95)';
-      octx.shadowBlur = 12;
-      octx.font = '400 34px "TWH Serif", Georgia, "Noto Serif SC", serif';
-      octx.fillStyle = '#f6eedc';
-      octx.fillText(s.dedicationLine1, out.width / 2, out.height - 104);
-      octx.font = '400 24px "TWH Serif", Georgia, "Noto Serif SC", serif';
-      octx.fillStyle = '#e7c17c';
-      octx.fillText(s.dedicationLine2, out.width / 2, out.height - 56);
-      octx.restore();
+    // At the family dinner ending: one quiet line on an ink-lacquer plaque with a vermilion seal.
+    const dedA = clamp(dedicationAlpha, 0, 1);
+    if (this.scene === 'apartment' && this.ap.seated && dedA > 0.01) {
+      drawInkPlaque(octx, out.width / 2, out.height - 40, dedA, [
+        { text: '面煮好了，平安回家', font: '400 27px "TWH Serif", "Noto Serif SC", "Songti SC", serif', color: 'rgba(250, 241, 222, 0.94)', tracking: 7 },
+        { text: 'noodles ready, come home safe', font: '400 16px "TWH Serif", Georgia, serif', color: 'rgba(232, 194, 122, 0.9)', tracking: 2.2 },
+      ], { seal: '平安', padX: 40, padY: 14, gap: 7, subtle: true });
     }
 
     return out;
@@ -4932,14 +5313,14 @@ export class GameEngine {
 
   private renderTitle(ctx: CanvasRenderingContext2D): void {
     if (this.assets.isoStreet) ctx.drawImage(this.assets.isoStreet, 0, 0);
+    drawStreetFloorLights(ctx, [], { intensity: 0.9 });
     this.snowLayer(ctx, 'back', 'title');
     applySceneGrade(ctx, 'title');
-    drawLightPool(ctx, CORNER_LAMP.poolX, CORNER_LAMP.poolY, 58, 24, { tint: 'sodium', intensity: 0.85 });
     this.snowLayer(ctx, 'front', 'title');
-    drawLampHalo(ctx, CORNER_LAMP.lampX, CORNER_LAMP.lampY, 11, { tint: 'sodium' });
+    drawStreetTopLights(ctx, [], { intensity: 0.9 });
   }
 
-  // --- Look layer (fx-dev helpers) --------------------------------------------
+  // --- Atmospheric & lighting look layer --------------------------------------
 
   private snowField: SnowField = createSnowField(7919);
   private windowSnow: SnowField = createSnowField(31, { density: 0.35, wind: -4 });
@@ -4965,13 +5346,13 @@ export class GameEngine {
       case 'street':
       case 'title':
         return [
-          { x: CORNER_LAMP.lampX, y: CORNER_LAMP.lampY + 30, r: 44 },
+          { x: STREET_CORNER_LAMP_GLOBE.x, y: STREET_CORNER_LAMP_GLOBE.y + 28, r: 44 },
           ...STREET_LAMPS.map((L) => ({ x: L.x - 6, y: L.y - L.h + 24, r: 30 })),
         ];
       case 'last_block':
-        return [{ x: LB_LAMP.headX, y: LB_LAMP.headY + 30, r: 44 }];
+        return [{ x: LB_LAMP_GLOBE.x, y: LB_LAMP_GLOBE.y + 28, r: 44 }];
       case 'building':
-        return [{ x: 261, y: 140, r: 36, tint: 'amber' }];
+        return [{ x: BUILDING_STOOP_LAMP_GLOBE.x, y: BUILDING_STOOP_LAMP_GLOBE.y + 18, r: 36, tint: 'amber' }];
       default:
         return [];
     }
@@ -5064,7 +5445,7 @@ export class GameEngine {
   private static readonly NPC_CYCLE_PX = 40;
 
   /**
-   * Draw a character from its frame sheet when one exists (art-polish anim_manifest),
+   * Draw a character from its frame sheet when one exists (`anim_manifest.json`),
    * otherwise the still with a small fallback: a 1 px stride bob while walking and a
    * slow 1 px breath (upper body only) while standing. Walk frames follow distance
    * covered so feet never skate; idle and seated clips run on the engine clock plus a
@@ -5119,8 +5500,31 @@ export class GameEngine {
     ctx.restore();
   }
 
+  private drawNpcAvatar(ctx: CanvasRenderingContext2D, n: Npc): void {
+    if (!n.avatar) return;
+    drawNeighborAvatar(ctx, this.assets, {
+      x: n.x,
+      y: n.y,
+      dir: n.dir,
+      moving: n.moving,
+      animTime: n.anim / 40,
+      avatar: n.avatar,
+      coldAir: this.scene === 'street' || this.scene === 'last_block',
+      reducedMotion: this.reducedMotion,
+      time: this.time + n.id.length * 0.7,
+    });
+    if (n.carry === 'bag' && this.assets.bagClosed) {
+      const right = n.dir === 'SE' || n.dir === 'NE';
+      ctx.drawImage(this.assets.bagClosed, Math.round(n.x + (right ? 3 : -17)), Math.round(n.y - 25));
+    }
+  }
+
   private drawNpc(ctx: CanvasRenderingContext2D, n: Npc, extraDy = 0): void {
     if (!n.visible || n.alpha <= 0.01) return;
+    if (n.avatar && !n.seated && (!n.avatarWhenMoving || n.moving)) {
+      this.drawNpcAvatar(ctx, n);
+      return;
+    }
     const img = this.npcImg(n);
     if (!img) return;
     const wantLeft = n.dir === 'SW' || n.dir === 'NW';
@@ -5309,6 +5713,18 @@ export class GameEngine {
     return c < Math.max(0.16, T * 0.6) ? 1 : 0;
   }
 
+  /** A warm lamplight pool + soft back-glow under Jacky, drawn before characters (companion walks). */
+  private drawHeroLight(ctx: CanvasRenderingContext2D): void {
+    if (!this.companionMode || this.heroLight <= 0.01 || this.scene === 'apartment' || this.scene === 'title') return;
+    const p = this.player;
+    const k = clamp(this.heroLight, 0, 1);
+    drawLightPool(ctx, p.x, p.y + 1, 28, 12, { tint: 'amber', intensity: 0.62 * k, bands: 4, ditherWidth: 0.7 });
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    drawWarmPixelGlow(ctx, p.x, p.y - 28, 30, 0.2 * k, 'amber');
+    ctx.restore();
+  }
+
   private drawPlayer(ctx: CanvasRenderingContext2D): void {
     const p = this.player;
     const A = this.assets;
@@ -5319,13 +5735,13 @@ export class GameEngine {
     if (p.seated && A.cookEatBowl) {
       const sheet = A.cookEatBowl;
       const t = this.ap.dinnerT;
-      const holding = t >= 1.2;
+      const holding = t >= 1.35;
       let frame = 3;
-      if (t >= 1.9 && t < 2.2) frame = 1; // first warm mouthful
-      else if (t >= 2.2 && t < 2.5) frame = 2; // eyes close, shoulders settle
-      else if (t >= 2.5) {
+      if (t >= 2.25 && t < 2.8) frame = 1; // first warm mouthful
+      else if (t >= 2.8 && t < 3.45) frame = 2; // eyes close softly, shoulders drop
+      else if (t >= 3.45) {
         const seq = [0, 1, 2, 0, 3, 0];
-        frame = this.reducedMotion ? 0 : seq[Math.floor((t - 2.5) * 1.1) % seq.length];
+        frame = this.reducedMotion ? 0 : seq[Math.floor((t - 3.45) * 1.0) % seq.length];
       }
       if (!holding && this.seatedEmpty) {
         ctx.drawImage(this.seatedEmpty, rx - 32, ry - 58);
@@ -5335,21 +5751,33 @@ export class GameEngine {
         const sy = 64;
         ctx.drawImage(sheet, sx, sy, 64, 64, rx - 32, ry - 58, 64, 64);
         if (tenseLift) ctx.drawImage(sheet, sx, sy, 64, 30, rx - 32, ry - 59, 64, 30);
-        // Steam rising from the bowl in his hands (drifts as he blows on it)
-        const blowing = t >= 1.2 && t < 1.9;
-        drawSteam(ctx, rx - 6, ry - 25, this.time, { reducedMotion: this.reducedMotion, width: 4, height: 14, density: 1, alpha: 0.5, seed: 3, blowDx: blowing ? -1 : 0 });
+        // Rich fragrant steam rising from the warm bowl in his hands (drifts as he blows softly)
+        const blowing = t >= 1.4 && t < 2.25;
+        drawSteam(ctx, rx - 6, ry - 25, this.time, {
+          reducedMotion: this.reducedMotion,
+          width: 5,
+          height: 18,
+          density: 2,
+          alpha: 0.56,
+          seed: 3,
+          blowDx: blowing ? -1 : 0,
+        });
         if (blowing && !this.reducedMotion) {
-          const q = ((t - 1.2) / 0.35) % 1;
-          ctx.fillStyle = `rgba(250, 244, 232, ${Math.sin(q * Math.PI) * 0.55})`;
-          ctx.fillRect(rx - 9 - Math.round(q * 4), ry - 33, 2, 1);
+          const q = ((t - 1.4) / 0.42) % 1;
+          ctx.fillStyle = `rgba(255, 246, 230, ${Math.sin(q * Math.PI) * 0.65})`;
+          ctx.fillRect(rx - 9 - Math.round(q * 5), ry - 33, 2, 1);
+          ctx.fillRect(rx - 11 - Math.round(q * 6), ry - 32, 2, 1);
         }
       }
-      // Warm exhale as his shoulders settle
-      if (t > 1.95 && t < 2.6 && !this.reducedMotion) {
-        const q = (t - 1.95) / 0.65;
-        ctx.fillStyle = `rgba(255, 246, 228, ${Math.sin(q * Math.PI) * 0.6})`;
-        ctx.fillRect(rx - 12 - Math.round(q * 6), ry - 44 - Math.round(q * 5), 3, 2);
-        ctx.fillRect(rx - 15 - Math.round(q * 6), ry - 46 - Math.round(q * 5), 2, 1);
+      // Visible warm exhale puff as his shoulders visibly drop and tension melts to 0
+      if (t > 2.45 && t < 3.55 && !this.reducedMotion) {
+        const q = (t - 2.45) / 1.1;
+        const a = Math.sin(q * Math.PI);
+        ctx.fillStyle = `rgba(255, 246, 224, ${(a * 0.68).toFixed(2)})`;
+        ctx.fillRect(rx - 12 - Math.round(q * 7), ry - 44 - Math.round(q * 7), 3, 2);
+        ctx.fillRect(rx - 15 - Math.round(q * 9), ry - 46 - Math.round(q * 8), 2, 2);
+        ctx.fillStyle = `rgba(255, 236, 198, ${(a * 0.45).toFixed(2)})`;
+        ctx.fillRect(rx - 17 - Math.round(q * 11), ry - 48 - Math.round(q * 10), 2, 1);
       }
       return;
     }
@@ -5357,7 +5785,8 @@ export class GameEngine {
     this.shadow(ctx, rx, ry - 1, 10, 3, 0.42);
     const face: IsoDir = p.turnT > 0 ? p.turnDir : p.dir;
     const facingRight = face === 'SE' || face === 'NE';
-    const frame = Math.floor(p.walkPhase * 8) % 8;
+    const standing = !p.moving && p.walkPhase === 0;
+    const frame = standing ? HUMAN_STAND_FRAME[face] : Math.floor(p.walkPhase * 8) % 8;
     const reachDx = p.reachT >= 0 && p.reachT < 0.5 ? (facingRight ? 1 : -1) : 0;
     const nodY = p.nodT > 0 && !this.reducedMotion ? (Math.sin((1 - p.nodT / 0.7) * Math.PI) > 0.35 ? 1 : 0) : 0;
 
@@ -5382,15 +5811,17 @@ export class GameEngine {
           }
         }
       }
-    } else if (A.cookIndoor) {
+    } else {
       const walking = p.moving || p.walkPhase > 0;
-      this.drawCharacter(ctx, 'cookIndoor', A.cookIndoor, rx, ry, {
-        mirror: !facingRight,
-        shadow: false,
+      drawNeighborAvatar(ctx, A, {
+        x: rx,
+        y: ry + nodY,
+        dir: face,
         moving: walking,
-        animPx: p.walkPhase * GameEngine.NPC_CYCLE_PX,
-        phase: 0.9,
-        dy: nodY,
+        animTime: (p.walkPhase * 8) / 9,
+        avatar: JACKY_INDOOR,
+        reducedMotion: this.reducedMotion,
+        time: this.time,
       });
       if (this.ap.slippersOn) {
         ctx.fillStyle = '#26324a';
@@ -5518,7 +5949,7 @@ export class GameEngine {
           moving: lw.moving || lw.walkPhase > 0.01,
           animTime: (lw.walkPhase * 8) / 9,
           avatar: this.localProfile.avatar,
-          isSelf: true,
+          isSelf: !this.capture,
           umbrellaOpen: lw.umbrellaOpen,
           emote: lw.emote,
           coldAir: lwCold,
@@ -5610,21 +6041,11 @@ export class GameEngine {
       ctx.clip();
       this.drawMirrored(ctx, A.subwayCar, Math.round(tr.x), Math.round(tr.y));
       ctx.restore();
-      // Warm cabin light sweeping across the platform floor & Jacky
+      // Isometric cabin-window light parallelograms sweeping across the platform floor BEFORE columns & characters
       const mx = WORLD_W - tr.x - 266;
       const fadeA = clamp(1 - this.sub.trainT / 5.5, 0, 1);
       if (fadeA > 0.01) {
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        for (let i = 0; i < 5; i++) {
-          const wx = mx + 40 + i * 46;
-          if (wx < -20 || wx > 430) continue;
-          const wy = 128 + (425 - wx) * 0.5;
-          drawWarmPixelGlow(ctx, wx, wy, 30, 0.16 * fadeA, 'amber');
-        }
-        const pd = Math.abs(this.player.x - (mx + 140));
-        if (pd < 120) drawWarmPixelGlow(ctx, this.player.x, this.player.y - 28, 22, 0.14 * fadeA * (1 - pd / 120), 'amber');
-        ctx.restore();
+        drawSubwayTrainFloorLights(ctx, mx, fadeA);
       }
     }
 
@@ -5641,13 +6062,15 @@ export class GameEngine {
         y: mp.y,
         draw: () => {
           this.shadow(ctx, mp.x, mp.y + 1, 5, 2, 0.36);
-          const pulse = this.reducedMotion ? 0.6 : 0.45 + 0.35 * Math.sin(this.time * 4.5);
           ctx.save();
-          ctx.strokeStyle = `rgba(255, 206, 114, ${pulse.toFixed(2)})`;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.ellipse(Math.round(mp.x), Math.round(mp.y + 1), 8, 3.5, 0, 0, Math.PI * 2);
-          ctx.stroke();
+          if (!this.capture) {
+            const pulse = this.reducedMotion ? 0.6 : 0.45 + 0.35 * Math.sin(this.time * 4.5);
+            ctx.strokeStyle = `rgba(255, 206, 114, ${pulse.toFixed(2)})`;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.ellipse(Math.round(mp.x), Math.round(mp.y + 1), 8, 3.5, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
           if (A.mandarin) {
             ctx.drawImage(A.mandarin, Math.round(mp.x - A.mandarin.width / 2), Math.round(mp.y - A.mandarin.height + 2));
           } else {
@@ -5718,6 +6141,7 @@ export class GameEngine {
     }
     if (this.commuter.visible) items.push({ y: this.commuter.y, draw: () => this.drawNpc(ctx, this.commuter) });
 
+    this.drawHeroLight(ctx);
     items.sort((a, b) => a.y - b.y);
     for (const it of items) it.draw();
     applySceneGrade(ctx, 'subway');
@@ -5774,9 +6198,10 @@ export class GameEngine {
     const stat = this.ensureStreetStatic();
     if (stat) ctx.drawImage(stat, 0, 0);
 
-    // Persistent crisp footprints in the snow
+    // Persistent crisp footprints in the snow, back snow, then geometry-clipped floor light pools BEFORE characters
     for (const f of this.st.footprints) drawSnowFootprint(ctx, f.x, f.y, f.dirX, clamp(f.age / 60, 0, 1));
     this.snowLayer(ctx, 'back');
+    drawStreetFloorLights(ctx, STREET_LAMPS, { changfenLit: this.st.changfenLit, changfenPos: CHANGFEN_CART });
     drawSteam(ctx, 156, 238, this.time, { reducedMotion: this.reducedMotion, width: 16, height: 30, density: 4, tint: 'cool', alpha: 0.4, drift: -8 });
 
     // Bodega cat in the warm window (behind glass)
@@ -5867,12 +6292,21 @@ export class GameEngine {
           ctx.clip();
           this.shadow(ctx, cp.x, cp.y - 2, Math.round(img.width * 0.42), 6, 0.38);
           ctx.drawImage(img, Math.round(cp.x - img.width / 2), Math.round(cp.y - img.height + 6));
-          // Headlights (front-left) and brake lights when stopped behind the crosswalk
-          ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
-          drawWarmPixelGlow(ctx, cp.x - img.width / 2 + 6, cp.y - 8, 16, 0.32, 'cream');
-          if (car.speed < 20) drawWarmPixelGlow(ctx, cp.x + img.width / 2 - 8, cp.y - 22, 9, 0.4, 'red');
-          ctx.restore();
+          const stopped = car.speed < 20;
+          drawCabLights(ctx, cp.x, cp.y, img.width, img.height, stopped, STREET_ROAD_CLIP_POLY, car.kind);
+          if (stopped && car.kind === 'taxi') {
+            // Soft winter tailpipe exhaust puff drifting gently while the NYC yellow cab waits
+            drawSteam(ctx, cp.x + img.width / 2 - 3, cp.y - 11, this.time, {
+              reducedMotion: this.reducedMotion,
+              width: 5,
+              height: 15,
+              density: 2,
+              tint: 'cool',
+              alpha: 0.42,
+              drift: 7,
+              seed: 29,
+            });
+          }
           ctx.restore();
         },
       });
@@ -5885,28 +6319,14 @@ export class GameEngine {
         drawPedSignal(ctx, 476, 247, this.signalState() === 'walk');
       },
     });
+    this.drawHeroLight(ctx);
     items.sort((a, b) => a.y - b.y);
     for (const it of items) it.draw();
 
-    // Cold night grade, then the lights that were on long before he came (steady, no pulse)
+    // Cold night grade, front snow, then accurate storefront glass glows & lamp halos AFTER grade
     applySceneGrade(ctx, 'street');
-    drawWindowGlow(ctx, { x: 248, y: 168, w: 56, h: 52 }, { spill: 12, intensity: 0.55 });
-    drawWindowGlow(ctx, { x: 352, y: 176, w: 60, h: 50 }, { spill: 12, intensity: 0.55 });
-    if (this.st.changfenLit > 0.01) {
-      // The cart's bare bulb and warm glass glow through the cold grade once he has passed
-      const k = this.st.changfenLit;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      drawWarmPixelGlow(ctx, CHANGFEN_CART.x + 7, CHANGFEN_CART.y - 27, 9, 0.3 * k, 'amber');
-      drawWarmPixelGlow(ctx, CHANGFEN_CART.x - 5, CHANGFEN_CART.y - 19, 14, 0.12 * k, 'amber');
-      ctx.restore();
-    }
-    drawLightPool(ctx, CORNER_LAMP.poolX, CORNER_LAMP.poolY, 60, 25, { tint: 'sodium', intensity: 0.875 });
-    drawLightCone(ctx, CORNER_LAMP.lampX, CORNER_LAMP.lampY, CORNER_LAMP.poolX, CORNER_LAMP.poolY, 30, { intensity: 1 });
-    for (const L of STREET_LAMPS) drawLightPool(ctx, L.x - 12, L.y - 10, 46, 19, { tint: 'sodium', intensity: 0.75, bands: 5, ditherWidth: 0.75 } as Parameters<typeof drawLightPool>[5]);
     this.snowLayer(ctx, 'front');
-    for (const L of STREET_LAMPS) drawLampHalo(ctx, L.x - 6, L.y - L.h + 6, 9, { tint: 'sodium' });
-    drawLampHalo(ctx, CORNER_LAMP.lampX, CORNER_LAMP.lampY, 11, { tint: 'sodium' });
+    drawStreetTopLights(ctx, STREET_LAMPS, { changfenLit: this.st.changfenLit, changfenPos: CHANGFEN_CART });
   }
 
 
@@ -5991,25 +6411,9 @@ export class GameEngine {
       ctx.fillRect(0, 0, WORLD_W, WORLD_H);
     }
 
-    // Vestibule dim until the hallway light is switched on (the grade's warmth follows the switch)
+    // Vestibule dim & isometric floor light pools BEFORE characters
     this.snowLayer(ctx, 'back');
-    const dimA = 0.32 * (1 - this.bd.lightLevel);
-    if (dimA > 0.01) {
-      ctx.fillStyle = `rgba(18, 26, 52, ${dimA})`;
-      ctx.beginPath();
-      ctx.moveTo(384, 44);
-      ctx.lineTo(578, 44);
-      ctx.lineTo(578, 266);
-      ctx.lineTo(452, 268);
-      ctx.lineTo(384, 236);
-      ctx.closePath();
-      ctx.fill();
-    }
-    if (this.bd.lightLevel > 0.01) {
-      drawLightPool(ctx, 466, 214, 74, 34, { tint: 'amber', intensity: 0.5 * this.bd.lightLevel });
-    }
-    // Exterior sconce
-    drawWarmPixelGlow(ctx, B.stoopLampPos.x, B.stoopLampPos.y, 44, 0.22, 'amber');
+    drawBuildingFloorLights(ctx, this.bd.lightLevel, this.bd.doorAngle);
 
     // Inner vestibule door held open by the neighbor
     if (this.bd.innerDoor > 0.01) {
@@ -6035,6 +6439,7 @@ export class GameEngine {
     this.pushCompanionDrawItems(ctx, items, true);
     if (this.neighbor.visible) items.push({ y: this.neighbor.y, draw: () => this.drawNpc(ctx, this.neighbor) });
     items.push({ y: B.outerDoorHinge.y + 6, draw: () => this.drawOuterDoorLeaf(ctx) });
+    this.drawHeroLight(ctx);
     items.sort((a, b) => a.y - b.y);
     for (const it of items) it.draw();
 
@@ -6049,9 +6454,8 @@ export class GameEngine {
 
     // Falling snow outside only (the fx exclude list keeps flakes off the vestibule cutaway)
     applySceneGrade(ctx, 'building', { warmth: this.bd.lightLevel });
-    drawWindowGlow(ctx, { x: 302, y: 112, w: 40, h: 108 }, { spill: 8, intensity: 0.45 * Math.max(0.35, this.bd.doorAngle) });
     this.snowLayer(ctx, 'front');
-    drawLampHalo(ctx, B.stoopLampPos.x, B.stoopLampPos.y, 16, { tint: 'amber' });
+    drawBuildingTopLights(ctx, this.bd.lightLevel, this.bd.doorAngle);
   }
 
   // --- SantaCon block renderer ------------------------------------------------
@@ -6111,6 +6515,10 @@ export class GameEngine {
 
   private drawSanta(ctx: CanvasRenderingContext2D, s: Santa): void {
     const n = s.n;
+    if (n.avatar) {
+      this.drawNpcAvatar(ctx, n);
+      return;
+    }
     const img = this.npcImg(n);
     if (!img) return;
     const lb = this.lb;
@@ -6145,15 +6553,8 @@ export class GameEngine {
     }
     const occ = this.ensureLastBlockOccluders();
     this.snowLayer(ctx, 'back');
-    // Twinkling string lights across the brownstone stoop
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < LB_STRING_LIGHTS.length; i++) {
-      const b = LB_STRING_LIGHTS[i];
-      const tw = this.reducedMotion ? 0.8 : 0.6 + 0.4 * Math.sin(this.time * 3.1 + i * 1.7);
-      drawWarmPixelGlow(ctx, b.x, b.y, 7, 0.32 * tw, i % 3 === 1 ? 'red' : 'amber');
-    }
-    ctx.restore();
+    // Geometry-clipped sidewalk & stoop floor light pools BEFORE characters
+    drawLastBlockFloorLights(ctx);
 
     type Item = { y: number; draw: () => void };
     const items: Item[] = [];
@@ -6172,6 +6573,7 @@ export class GameEngine {
     }
     if (occ.lamp) items.push({ y: LB_LAMP.y, draw: () => ctx.drawImage(occ.lamp!, 0, 0) });
     if (occ.tree) items.push({ y: LB_TREE.y, draw: () => ctx.drawImage(occ.tree!, 0, 0) });
+    this.drawHeroLight(ctx);
     items.sort((a, b) => a.y - b.y);
     for (const it of items) it.draw();
 
@@ -6192,11 +6594,8 @@ export class GameEngine {
     }
 
     applySceneGrade(ctx, 'last_block');
-    drawLightPool(ctx, LB_LAMP.x - 2, LB_LAMP.y + 10, 72, 30, { tint: 'sodium', intensity: 1 });
-    drawLightCone(ctx, LB_LAMP.headX, LB_LAMP.headY, LB_LAMP.x - 2, LB_LAMP.y + 10, 34, { intensity: 0.8 });
-    drawLightPool(ctx, 517, 228, 30, 12, { tint: 'amber', intensity: 0.6 });
     this.snowLayer(ctx, 'front');
-    drawLampHalo(ctx, LB_LAMP.headX, LB_LAMP.headY, 11, { tint: 'sodium' });
+    drawLastBlockTopLights(ctx, this.time, this.reducedMotion);
   }
 
   /**
@@ -6206,8 +6605,8 @@ export class GameEngine {
   private familyClip(offset: number): string {
     const t = this.ap.dinnerT >= 0 ? this.ap.dinnerT : this.sceneTime;
     if (this.ap.dinnerT < 0) return 'idle';
-    // While he's served and takes the first mouthful, they watch him
-    if (this.ap.dinnerT < 2.6) return 'listen';
+    // While he's served, takes his first mouthful, and sighs in relief, they watch him warmly
+    if (this.ap.dinnerT < 3.5) return 'listen';
     const c = (t + offset) % 7;
     if (c < 2.6) return 'eat';
     if (c < 3.8) return 'idle';
@@ -6215,16 +6614,50 @@ export class GameEngine {
     return 'idle';
   }
 
+  /**
+   * While he is still in the hallway beyond the front door, Jacky is only visible through the
+   * open doorway (never painted over the closed door or the wall around it).
+   */
+  private drawPlayerThroughDoor(ctx: CanvasRenderingContext2D): void {
+    const ap = this.ap;
+    const inHall = this.apartmentPhase === 'door' && ap.greetT >= 0 && ap.greetT < G_STEP + 0.8;
+    if (!inHall) {
+      this.drawPlayer(ctx);
+      return;
+    }
+    const op = easeInOut(ap.insideDoor);
+    if (op < 0.04) return; // door still shut: he is outside in the hallway
+    const wallBot = (x: number) => 232 - (x - 196) * 0.5; // foot of the back-left wall
+    const top = (x: number) => 160 - (x - 196) * 0.47; // head of the door opening
+    ctx.save();
+    ctx.beginPath();
+    // the doorway opening...
+    ctx.moveTo(197, top(197));
+    ctx.lineTo(226, top(226));
+    ctx.lineTo(226, wallBot(226) + 1);
+    // ...plus the room floor in front of the wall
+    ctx.lineTo(WORLD_W, wallBot(WORLD_W) + 1);
+    ctx.lineTo(WORLD_W, WORLD_H);
+    ctx.lineTo(0, WORLD_H);
+    ctx.lineTo(0, wallBot(0) + 1);
+    ctx.lineTo(197, wallBot(197) + 1);
+    ctx.closePath();
+    ctx.clip();
+    this.drawPlayer(ctx);
+    ctx.restore();
+  }
+
   private renderInterior(ctx: CanvasRenderingContext2D): void {
     const A = this.assets;
     const L = A.apartmentLayout;
     const ap = this.ap;
+    const dinnerWarmth = ap.dinnerT >= 0 ? clamp(0.38 + (ap.dinnerT / 3.5) * 0.62, 0.38, 1) : 0.38;
     if (A.isoApartment) ctx.drawImage(A.isoApartment, 0, 0);
 
     drawSnowField(ctx, this.windowSnow, this.time, { layer: 'all', reducedMotion: this.reducedMotion, clip: L.windowRect });
     this.snowLayer(ctx, 'back');
-    // One narrow wisp: several overlapping wisps interleave their dither into an "x" lattice at 6x
-    drawSteam(ctx, L.stovePot.x, L.stovePot.y, this.time, { reducedMotion: this.reducedMotion, width: 3, height: 16, density: 1, alpha: 0.45, seed: 11 });
+    // Gentle simmering soup steam above the stove pot
+    drawSteam(ctx, L.stovePot.x, L.stovePot.y, this.time, { reducedMotion: this.reducedMotion, width: 5, height: 22, density: 2, alpha: 0.52, seed: 11 });
     // Chopsticks in a cup on the counter; a ticket stub and a child's drawing on the fridge
     drawApartmentTributes(ctx, this.time, this.reducedMotion);
 
@@ -6311,6 +6744,9 @@ export class GameEngine {
       }
     }
 
+    // Warm isometric apartment floor & doorway threshold spill BEFORE figures
+    drawApartmentFloorLights(ctx, dinnerWarmth, ap.insideDoor);
+
     type Item = { y: number; draw: () => void };
     const back: Item[] = [];
     const front: Item[] = [];
@@ -6344,7 +6780,7 @@ export class GameEngine {
     pushNpc(this.child);
     const p = this.player;
     const playerBack = !p.seated && (p.y < split || p.x < leftCut);
-    if (playerBack) back.push({ y: p.y, draw: () => this.drawPlayer(ctx) });
+    if (playerBack) back.push({ y: p.y, draw: () => this.drawPlayerThroughDoor(ctx) });
     back.sort((a, b) => a.y - b.y);
     for (const it of back) it.draw();
 
@@ -6377,7 +6813,7 @@ export class GameEngine {
     const drawBowl = (x: number, y: number, phase: number, blow = 0) => {
       if (!A.bowl) return;
       ctx.drawImage(A.bowl, Math.round(x - 8), Math.round(y - 6), 16, 13);
-      drawSteam(ctx, x, y - 6, this.time, { reducedMotion: this.reducedMotion, width: 4, height: 14, density: 1, alpha: 0.5, seed: Math.round(phase * 10) + 1, blowDx: blow });
+      drawSteam(ctx, x, y - 6, this.time, { reducedMotion: this.reducedMotion, width: 5, height: 18, density: 2, alpha: 0.56, seed: Math.round(phase * 10) + 1, blowDx: blow });
     };
     drawBowl(L.bowlPartner.x, L.bowlPartner.y, 0.5);
     drawBowl(L.bowlChild.x, L.bowlChild.y, 1.2);
@@ -6393,14 +6829,14 @@ export class GameEngine {
       ctx.drawImage(A.peeledMandarin, Math.round(pm.x), Math.round(pm.y));
       ctx.restore();
     }
-    if (ap.dinnerT >= 0 && ap.dinnerT < 1.2) {
+    if (ap.dinnerT >= 0 && ap.dinnerT < 1.35) {
       const q = this.bowlSlideT();
       const bx = lerp(L.bowlPartner.x + 6, L.bowlCook.x, q);
       const by = lerp(L.bowlPartner.y + 9, L.bowlCook.y, q);
       const blowing = this.dinnerStage() === 3 ? -1 : 0;
       drawBowl(bx, by, 0, blowing);
       // Chopsticks arrive from the side
-      const ct = clamp((ap.dinnerT - 0.75) / 0.4, 0, 1);
+      const ct = clamp((ap.dinnerT - 0.9) / 0.4, 0, 1);
       if (ct > 0) {
         const e = easeOutCubic(ct);
         const cx = Math.round(lerp(L.bowlChild.x + 14, L.bowlCook.x + 2, e));
@@ -6426,7 +6862,7 @@ export class GameEngine {
         if (p.seated) this.drawPlayer(ctx);
       },
     });
-    if (!playerBack && !p.seated) front.push({ y: p.y, draw: () => this.drawPlayer(ctx) });
+    if (!playerBack && !p.seated) front.push({ y: p.y, draw: () => this.drawPlayerThroughDoor(ctx) });
     front.sort((a, b) => a.y - b.y);
     for (const it of front) it.draw();
 
@@ -6435,9 +6871,171 @@ export class GameEngine {
     // Neighbors' windows warm one by one around the cutaway as dinner begins (lamplight is drawn
     // over the night grade, like the street's shop windows, so it stays warm amber)
     const walkerCount = this.companionMode ? Math.max(12, this.pastWalkers.length + this.remoteWalkers.size + 1) : 12;
-    const dinnerProgress = ap.dinnerT >= 0 ? clamp(ap.dinnerT / 8, 0, 1) : 0;
+    const dinnerProgress = ap.dinnerT >= 0 ? clamp(ap.dinnerT / 6.5, 0, 1) : 0;
     drawNeighborWindows(ctx, walkerCount, dinnerProgress, this.time, this.reducedMotion);
-    drawLightPool(ctx, 359, 213, 66, 30, { tint: 'amber', intensity: 0.4 });
+    drawApartmentWarmthLights(ctx, dinnerWarmth, this.time, this.reducedMotion);
     this.snowLayer(ctx, 'front');
   }
+}
+
+interface PlaqueLine {
+  text: string;
+  font: string;
+  color: string;
+  tracking?: number;
+}
+
+function drawTrackedText(ctx: CanvasRenderingContext2D, text: string, cx: number, y: number, tracking: number): void {
+  const chars = Array.from(text);
+  const widths = chars.map((c) => ctx.measureText(c).width);
+  const total = widths.reduce((a, b) => a + b, 0) + tracking * Math.max(0, chars.length - 1);
+  let x = cx - total / 2;
+  ctx.textAlign = 'left';
+  for (let i = 0; i < chars.length; i++) {
+    ctx.fillText(chars[i], x, y);
+    x += widths[i] + tracking;
+  }
+}
+
+function trackedWidth(ctx: CanvasRenderingContext2D, text: string, tracking: number): number {
+  const chars = Array.from(text);
+  return chars.reduce((a, c) => a + ctx.measureText(c).width, 0) + tracking * Math.max(0, chars.length - 1);
+}
+
+/**
+ * Chinese ink-lacquer plaque (same language as the dialogue box): deep ink panel, gold double
+ * rule, gold corner brackets, centered lines; optional vermilion seal and a small pointer below.
+ * (cx, bottom) is the bottom-centre of the plaque (or of the pointer tip when `pointer`).
+ */
+function drawInkPlaque(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  bottom: number,
+  alpha: number,
+  lines: PlaqueLine[],
+  o: { seal?: string; pointer?: boolean; padX?: number; padY?: number; gap?: number; subtle?: boolean } = {},
+): void {
+  const padX = o.padX ?? 40;
+  const padY = o.padY ?? 18;
+  const gap = o.gap ?? 8;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.textBaseline = 'alphabetic';
+  const metrics = lines.map((l) => {
+    ctx.font = l.font;
+    const m = ctx.measureText('国Hg');
+    const asc = m.actualBoundingBoxAscent || 30;
+    const desc = m.actualBoundingBoxDescent || 8;
+    return { w: trackedWidth(ctx, l.text, l.tracking ?? 0), asc, desc };
+  });
+  const contentW = Math.max(...metrics.map((m) => m.w));
+  const contentH = metrics.reduce((a, m) => a + m.asc + m.desc, 0) + gap * (lines.length - 1);
+  const w = Math.round(contentW + padX * 2);
+  const h = Math.round(contentH + padY * 2);
+  const ptr = o.pointer ? 12 : 0;
+  const x0 = Math.round(cx - w / 2);
+  const y0 = Math.round(bottom - ptr - h);
+
+  // soft drop shadow + ink lacquer panel
+  ctx.shadowColor = 'rgba(4, 6, 12, 0.6)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 4;
+  const g = ctx.createLinearGradient(0, y0, 0, y0 + h);
+  g.addColorStop(0, o.subtle ? 'rgba(22, 20, 30, 0.72)' : 'rgba(26, 24, 34, 0.94)');
+  g.addColorStop(1, o.subtle ? 'rgba(12, 12, 20, 0.76)' : 'rgba(12, 12, 20, 0.95)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.roundRect(x0, y0, w, h, 6);
+  ctx.fill();
+  if (ptr) {
+    ctx.beginPath();
+    ctx.moveTo(cx - 11, y0 + h - 1);
+    ctx.lineTo(cx + 11, y0 + h - 1);
+    ctx.lineTo(cx, y0 + h + ptr);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  // warm top sheen
+  const sheen = ctx.createRadialGradient(cx, y0, 4, cx, y0, w * 0.6);
+  sheen.addColorStop(0, 'rgba(243, 189, 105, 0.14)');
+  sheen.addColorStop(1, 'rgba(243, 189, 105, 0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(x0, y0, w, h);
+
+  // gold double rule
+  ctx.strokeStyle = o.subtle ? 'rgba(232, 194, 122, 0.6)' : 'rgba(232, 194, 122, 0.85)';
+  ctx.lineWidth = o.subtle ? 1.25 : 2;
+  ctx.beginPath();
+  ctx.roundRect(x0 + 1, y0 + 1, w - 2, h - 2, 5);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(232, 194, 122, 0.32)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x0 + 7.5, y0 + 7.5, w - 15, h - 15);
+  // corner brackets
+  ctx.strokeStyle = o.subtle ? 'rgba(232, 194, 122, 0.85)' : '#e8c27a';
+  ctx.lineWidth = o.subtle ? 1.5 : 2.5;
+  const L = Math.min(o.subtle ? 10 : 18, h * 0.28);
+  const k = 4;
+  const corners: Array<[number, number, number, number]> = [
+    [x0 + k, y0 + k, 1, 1],
+    [x0 + w - k, y0 + k, -1, 1],
+    [x0 + k, y0 + h - k, 1, -1],
+    [x0 + w - k, y0 + h - k, -1, -1],
+  ];
+  for (const [px, py, sx, sy] of corners) {
+    ctx.beginPath();
+    ctx.moveTo(px, py + sy * L);
+    ctx.lineTo(px, py);
+    ctx.lineTo(px + sx * L, py);
+    ctx.stroke();
+  }
+
+  // centered lines
+  let y = y0 + padY;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const m = metrics[i];
+    y += m.asc;
+    ctx.font = l.font;
+    ctx.fillStyle = l.color;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetY = 1;
+    drawTrackedText(ctx, l.text, cx, y, l.tracking ?? 0);
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    y += m.desc + gap;
+  }
+
+  // vermilion seal, pressed slightly over the right edge
+  if (o.seal) {
+    const chars = Array.from(o.seal);
+    const ss = Math.round(Math.min(h * (o.subtle ? 0.5 : 0.62), 64));
+    const sx0 = x0 + w - Math.round(ss * 0.55);
+    const sy0 = y0 + Math.round((h - ss) / 2);
+    ctx.save();
+    ctx.translate(sx0 + ss / 2, sy0 + ss / 2);
+    ctx.rotate(-0.06);
+    ctx.fillStyle = o.subtle ? 'rgba(170, 44, 36, 0.86)' : 'rgba(178, 42, 34, 0.95)';
+    ctx.beginPath();
+    ctx.roundRect(-ss / 2, -ss / 2, ss, ss, 4);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 228, 210, 0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(-ss / 2 + 4, -ss / 2 + 4, ss - 8, ss - 8);
+    ctx.fillStyle = '#fff1e4';
+    const fs = Math.round((ss - 14) / Math.max(1, chars.length));
+    ctx.font = `${o.subtle ? 400 : 600} ${fs}px "TWH Serif", "Noto Serif SC", serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < chars.length; i++) {
+      ctx.fillText(chars[i], 0, -((chars.length - 1) * fs) / 2 + i * fs + 1);
+    }
+    ctx.restore();
+  }
+  ctx.restore();
 }

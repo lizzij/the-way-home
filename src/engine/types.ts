@@ -40,7 +40,17 @@ export type Species =
   | 'owl'
   | 'duck'
   | 'frog'
-  | 'capybara';
+  | 'capybara'
+  | 'robot'
+  | 'tinbot'
+  | 'snowman'
+  | 'dog'
+  | 'bird'
+  | 'octopus'
+  | 'anteater'
+  | 'croc'
+  | 'cow'
+  | 'squirrel';
 export type SkinTone = 'porcelain' | 'warm' | 'olive' | 'golden' | 'chestnut' | 'deep';
 export type HairStyle = 'short' | 'bob' | 'long' | 'ponytail' | 'bun' | 'afro' | 'braids' | 'curly' | 'bald' | 'hijab';
 export type HairColor = 'ink' | 'espresso' | 'chestnut' | 'auburn' | 'honey' | 'silver' | 'rose';

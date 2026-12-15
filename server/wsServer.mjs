@@ -7,7 +7,11 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const MAX_PAYLOAD = 64 * 1024;
+const MAX_PAYLOAD = 16 * 1024;
+const MAX_CONNECTIONS = Number.parseInt(process.env.MAX_WS_CONNECTIONS || '120', 10);
+const MAX_PER_IP = Number.parseInt(process.env.MAX_WS_PER_IP || '8', 10);
+const MSG_RATE_PER_SEC = 30;
+const MSG_BURST = 45;
 
 function encodeFrame(opcode, payloadBuf) {
   const len = payloadBuf.length;
@@ -41,6 +45,9 @@ export class WsClient extends EventEmitter {
     this.buf = Buffer.alloc(0);
     this.fragOpcode = 0;
     this.fragChunks = [];
+    this.fragBytes = 0;
+    this.tokens = MSG_BURST;
+    this.lastTokenAt = Date.now();
 
     socket.setNoDelay(true);
     socket.on('data', (chunk) => this.onData(chunk));
@@ -169,12 +176,21 @@ export class WsClient extends EventEmitter {
 
     if (opcode === 0x0) {
       if (!this.fragOpcode) return;
+      this.fragBytes += payload.length;
+      if (this.fragBytes > MAX_PAYLOAD) {
+        this.fragOpcode = 0;
+        this.fragChunks = [];
+        this.fragBytes = 0;
+        this.close(1009);
+        return;
+      }
       this.fragChunks.push(payload);
       if (!fin) return;
       const full = Buffer.concat(this.fragChunks);
       const op = this.fragOpcode;
       this.fragOpcode = 0;
       this.fragChunks = [];
+      this.fragBytes = 0;
       if (op === 0x1) this.emitText(full);
       return;
     }
@@ -183,6 +199,7 @@ export class WsClient extends EventEmitter {
       if (!fin) {
         this.fragOpcode = 0x1;
         this.fragChunks = [payload];
+        this.fragBytes = payload.length;
         return;
       }
       this.emitText(payload);
@@ -191,6 +208,15 @@ export class WsClient extends EventEmitter {
 
   emitText(buf) {
     this.alive = true;
+    const now = Date.now();
+    const elapsed = (now - this.lastTokenAt) / 1000;
+    this.lastTokenAt = now;
+    this.tokens = Math.min(MSG_BURST, this.tokens + elapsed * MSG_RATE_PER_SEC);
+    if (this.tokens < 1) {
+      this.close(1008);
+      return;
+    }
+    this.tokens -= 1;
     try {
       const msg = JSON.parse(buf.toString('utf8'));
       if (msg && typeof msg === 'object') {
@@ -202,15 +228,40 @@ export class WsClient extends EventEmitter {
   }
 }
 
-export function attachWebSocketServer(httpServer, pathPrefix = '/ws') {
+function clientIp(req, socket) {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim();
+  }
+  return socket.remoteAddress || 'unknown';
+}
+
+export function attachWebSocketServer(httpServer, pathPrefix = '/ws', opts = {}) {
   const emitter = new EventEmitter();
   const clients = new Set();
+  const perIp = new Map();
+  const allowedOrigin = opts.allowedOrigin || '*';
   let seq = 1;
 
   httpServer.on('upgrade', (req, socket) => {
     const reqUrl = req.url || '/';
     const pathname = reqUrl.split('?')[0];
     if (pathname !== pathPrefix) {
+      socket.destroy();
+      return;
+    }
+    if (allowedOrigin !== '*') {
+      const origin = String(req.headers.origin || '');
+      if (origin && origin !== allowedOrigin) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+    }
+    const ip = clientIp(req, socket);
+    const ipCount = perIp.get(ip) || 0;
+    if (clients.size >= MAX_CONNECTIONS || ipCount >= MAX_PER_IP) {
+      socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
       socket.destroy();
       return;
     }
@@ -238,7 +289,13 @@ export function attachWebSocketServer(httpServer, pathPrefix = '/ws') {
     const id = `p${seq++}_${crypto.randomBytes(3).toString('hex')}`;
     const client = new WsClient(socket, id, reqUrl);
     clients.add(client);
-    client.on('close', () => clients.delete(client));
+    perIp.set(ip, ipCount + 1);
+    client.on('close', () => {
+      clients.delete(client);
+      const cur = (perIp.get(ip) || 1) - 1;
+      if (cur <= 0) perIp.delete(ip);
+      else perIp.set(ip, cur);
+    });
     emitter.emit('connection', client);
   });
 

@@ -1,14 +1,12 @@
 /**
- * Crisp 640x360 true-pixel rendering helpers matching Cayden's
- * 2.5D isometric pixel-art diorama style:
+ * Crisp 640x360 true-pixel rendering helpers for 2.5D isometric pixel art:
  * - Zero anti-aliasing / nearest-neighbor crisp pixel rendering
  * - Elliptical pixel-dithered contact shadows under foot_y pivots
  * - Pixel-grid drifting winter snow, warm breath puffs, curling noodle steam,
- *   glowing lantern halos, and the player's warm pixel-mote light cue
+ *   glowing lantern halos, and subtle light cues
  */
 
-// v1.0 look layer (grade, light, snow depth, breath, steam, wet reflections, shadows,
-// transitions). See src/art/fx/*.ts and the lab at src/art/fxlab.html.
+// Look layer (grade, light, snow depth, breath, steam, wet reflections, shadows, transitions).
 export * from './fx/index';
 
 export interface PixelSnowFlake {

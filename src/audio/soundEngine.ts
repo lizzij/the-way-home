@@ -1,19 +1,21 @@
 /**
- * The Way Home / 回家的路 — procedural Web Audio mix (no sample files).
+ * The Way Home / 回家的路 — hybrid Web Audio mix:
+ * real recorded CC0/PD/CC-BY sound effects + original winter Christmas piano/strings score,
+ * with seamless procedural fallback while loading or in offline/headless contexts.
  *
  * Signal flow
  *   sources ─┬─ sfxBus ──────────────┬──────────────► mix
  *            │                       └─► space reverb (generated IR per scene, A/B crossfaded) ─► mix
  *            ├─ outdoorBus ─► "wall" low-pass ─► outdoorLevel ─► ambBus ─► mix
- *            └─ indoorBus  ─► indoorLevel ──────────────────────► ambBus
+ *            ├─ indoorBus  ─► indoorLevel ──────────────────────► ambBus
+ *            └─ musicBus   (original winter score: scene-adaptive level + LPF + train duck) ────► mix
  *   mix ─► DC-block HPF (22 Hz) ─► pause duck (gain + LPF) ─► trim ─► compressor/limiter
  *       ─► soft-clip ceiling (−1 dBFS, linear below −3 dBFS) ─► mute ─► destination
  *
- * - All sound is diegetic. Music is behind the MUSIC constant (default 'none').
- * - Every envelope starts at ~0 and ramps (≥2 ms); looped noise is seam-crossfaded;
+ * - Every envelope starts at ~0 and ramps (≥2 ms); looped beds are seam-crossfaded;
  *   continuous beds only ever move by setTargetAtTime, so nothing can click.
  * - Deterministic when constructed with a seed (offline harness and montage render):
- *   no Math.random(), and the ambient scheduler is driven by tickScheduler().
+ *   no Math.random(), no network fetches, and the ambient scheduler is driven by tickScheduler().
  */
 
 export type SoundScene = 'title' | 'subway_platform' | 'street' | 'last_block' | 'building' | 'apartment';
@@ -28,11 +30,50 @@ export interface SoundEngineOptions {
   beds?: boolean;
 }
 
-/** 'none' = no score at all (director's decision). 'dinner' re-enables one sparse pad at dinner. */
-export const MUSIC: 'none' | 'dinner' = 'none';
+/** 'christmas' enables the original winter piano/strings score; 'dinner' = pad only; 'none' = silent score. */
+export const MUSIC: 'none' | 'dinner' | 'christmas' = 'christmas';
 
 /** Seconds between ambient-scheduler ticks (random diegetic details). */
 export const SCHEDULER_TICK = 0.25;
+
+const ENV = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+
+function audioAssetUrl(file: string): string {
+  const base = ENV.BASE_URL ?? './';
+  const normalized = base.endsWith('/') ? base : `${base}/`;
+  return `${normalized}assets/audio/${file}`;
+}
+
+type SampleKey =
+  | 'subwayTrain'
+  | 'subwayAmbience'
+  | 'snowFootsteps'
+  | 'cityWinterNight'
+  | 'doorOpenClose'
+  | 'bowlClink'
+  | 'kitchenSimmer'
+  | 'sleighBells'
+  | 'christmasMusic';
+
+const SAMPLE_FILES: Record<SampleKey, string> = {
+  subwayTrain: 'subway_train.ogg',
+  subwayAmbience: 'subway_ambience.ogg',
+  snowFootsteps: 'snow_footsteps.ogg',
+  cityWinterNight: 'city_winter_night.ogg',
+  doorOpenClose: 'door_open_close.ogg',
+  bowlClink: 'bowl_clink.ogg',
+  kitchenSimmer: 'kitchen_simmer.ogg',
+  sleighBells: 'sleigh_bells.ogg',
+  christmasMusic: 'christmas_music.ogg',
+};
+
+// Exact sprite coordinates (seconds) matching build_sfx.py
+const SNOW_STEP_SLOTS = 8;
+const SNOW_STEP_STRIDE = 0.8;
+const DOOR_OPEN_SLICE: readonly [number, number] = [0.0, 0.6];
+const DOOR_CLOSE_SLICE: readonly [number, number] = [1.0, 0.66];
+const BOWL_PLACE_SLICE: readonly [number, number] = [0.0, 1.28];
+const CHOPSTICK_SLICE: readonly [number, number] = [1.4, 0.5];
 
 type NoiseColor = 'white' | 'pink' | 'brown';
 
@@ -259,6 +300,18 @@ export class SoundEngine {
   private family: Walla | null = null;
   private warmthGain: GainNode | null = null;
 
+  // Real recorded SFX & original winter Christmas score buffers + bed nodes
+  private samples: Partial<Record<SampleKey, AudioBuffer>> = {};
+  private sampleSources: AudioBufferSourceNode[] = [];
+  private subwayBedGain: GainNode | null = null;
+  private cityBedGain: GainNode | null = null;
+  private simmerBedGain: GainNode | null = null;
+  private christmasMusicGain: GainNode | null = null;
+  private christmasMusicFilter: BiquadFilterNode | null = null;
+  private christmasMusicDuck: GainNode | null = null;
+  private loadGen = 0;
+  private lastSnowSlot = -1;
+
   private reverbs: ReverbSlot[] = [];
   private irCache = new Map<SoundScene, AudioBuffer>();
 
@@ -309,19 +362,39 @@ export class SoundEngine {
     this.brownBuf = this.createNoiseBuffer(ctx, 'brown');
 
     if (this.opts.beds !== false) this.setupBeds(ctx);
-    if (MUSIC !== 'none') this.setupWarmthPad(ctx);
+    if (MUSIC === 'dinner') this.setupWarmthPad(ctx);
     this.started = true;
     this.applySceneMix(0.05);
     this.applyWalls(0.05);
     this.applyWarmth(0.05);
     this.switchReverb(true);
 
-    if (this.realtime) this.intervalId = window.setInterval(() => this.onTick(), SCHEDULER_TICK * 1000);
+    if (this.realtime) {
+      this.intervalId = window.setInterval(() => this.onTick(), SCHEDULER_TICK * 1000);
+      void this.loadSampleAssets(ctx, ++this.loadGen);
+    }
   }
 
   public dispose(): void {
+    this.loadGen++;
     if (this.intervalId !== null) window.clearInterval(this.intervalId);
     this.intervalId = null;
+    for (const src of this.sampleSources) {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // already stopped
+      }
+    }
+    this.sampleSources = [];
+    this.subwayBedGain = null;
+    this.cityBedGain = null;
+    this.simmerBedGain = null;
+    this.christmasMusicGain = null;
+    this.christmasMusicFilter = null;
+    this.christmasMusicDuck = null;
+    this.samples = {};
     void this.realtime?.close();
     this.realtime = null;
     this.ctx = null;
@@ -409,11 +482,17 @@ export class SoundEngine {
     this.applyWalls(0.06);
   }
 
+  /** Alias kept for compatibility with external callers. */
+  public setDoorOpen(open: number): void {
+    this.setDoorOpenness(open);
+  }
+
   /** 0..1 festive crowd presence on the SantaCon block. */
   public setLastBlockMix(santaLevel = 0, _doorProx?: number): void {
     this.santaLevel = clamp01(santaLevel);
     if (!this.started) return;
     this.applySceneMix(0.8);
+    this.applyMusicMix(0.8);
   }
 
   // ---------------------------------------------------------------------------
@@ -483,7 +562,7 @@ export class SoundEngine {
 
     this.ambBus = this.makeGain(AMB_TRIM, mix);
     this.sfxBus = this.makeGain(SFX_TRIM, mix);
-    this.musicBus = this.makeGain(MUSIC === 'none' ? 0 : 0.2, mix);
+    this.musicBus = this.makeGain(MUSIC === 'none' ? 0 : MUSIC === 'christmas' ? 1.0 : 0.2, mix);
 
     const wall = stereo(ctx.createBiquadFilter());
     wall.type = 'lowpass';
@@ -503,12 +582,25 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     const m = SCENE_MIX[this.scene];
     const set = (g: GainNode | null, v: number) => g?.gain.setTargetAtTime(v, now, tc);
-    set(this.windGain, m.wind);
+    const hasSubwayBed = !!this.subwayBedGain;
+    const hasCityBed = !!this.cityBedGain;
+    const hasSimmerBed = !!this.simmerBedGain;
+    set(this.windGain, m.wind * (hasCityBed ? 0.62 : 1));
     this.windFilter?.frequency.setTargetAtTime(m.windFreq, now, tc);
-    set(this.cityGain, m.city);
-    set(this.rumbleGain, m.rumble);
+    set(this.cityGain, m.city * (hasCityBed ? 0.25 : 1));
+    set(this.rumbleGain, m.rumble * (hasSubwayBed ? 0.35 : 1));
     set(this.stationAirGain, m.stationAir);
     set(this.humGain, m.hum);
+    // Real recorded ambient beds (crossfaded cleanly when decoded).
+    set(this.subwayBedGain, this.scene === 'subway_platform' ? 0.095 : 0);
+    const cityReal =
+      this.scene === 'street' ? 0.105
+      : this.scene === 'last_block' ? 0.085
+      : this.scene === 'building' ? 0.068
+      : this.scene === 'apartment' ? 0.048
+      : this.scene === 'title' ? 0.032
+      : 0;
+    set(this.cityBedGain, cityReal);
     // Crowd walla on the block rises when the Santas gather and cheer.
     set(this.crowd?.out ?? null, this.scene === 'last_block' ? m.crowd * (0.35 + 0.65 * this.santaLevel) * 0.06 : 0);
     // Once the apartment door shuts the kitchen comes close: room, fridge and simmer lift.
@@ -516,7 +608,9 @@ export class SoundEngine {
     set(this.roomGain, m.room * close);
     set(this.fridgeGain, m.fridge * close);
     set(this.radiatorGain, m.radiator);
-    set(this.simmerGain, m.simmer * close);
+    set(this.simmerGain, m.simmer * close * (hasSimmerBed ? 0.2 : 1));
+    set(this.simmerBedGain, this.scene === 'apartment' ? 0.08 * close : 0);
+    this.applyMusicMix(tc);
   }
 
   private applyWalls(tc: number): void {
@@ -555,6 +649,171 @@ export class SoundEngine {
     const talk = this.scene === 'apartment' ? 0.35 + 0.65 * w : 0;
     this.family?.out.gain.setTargetAtTime(talk * 0.045, now, tc);
     this.warmthGain?.gain.setTargetAtTime(MUSIC === 'dinner' ? w * 0.25 : 0, now, tc * 1.5);
+    this.applyMusicMix(tc * 1.2);
+  }
+
+  /**
+   * Scene-adaptive level and warmth filter for the original winter Christmas score:
+   * subtly ducked in the subway, delicate outdoors, warming on SantaCon, blooming tenderly at dinner.
+   */
+  private applyMusicMix(tc: number): void {
+    if (!this.ctx || !this.christmasMusicGain || !this.christmasMusicFilter) return;
+    if (MUSIC !== 'christmas') {
+      this.christmasMusicGain.gain.setTargetAtTime(0, this.ctx.currentTime, tc);
+      return;
+    }
+    const now = this.ctx.currentTime;
+    let level = 0.14;
+    let cutoff = 11000;
+    switch (this.scene) {
+      case 'title':
+        level = 0.15;
+        cutoff = 12000;
+        break;
+      case 'subway_platform':
+        level = 0.075;
+        cutoff = 4200;
+        break;
+      case 'street':
+        level = 0.14;
+        cutoff = 10000;
+        break;
+      case 'last_block':
+        level = 0.165 + this.santaLevel * 0.03;
+        cutoff = 12500;
+        break;
+      case 'building':
+        level = 0.16;
+        cutoff = 11000;
+        break;
+      case 'apartment':
+        level = 0.195 + this.dinnerWarmth * 0.095 + (this.indoorMuffled ? 0.02 : 0);
+        cutoff = 18000;
+        break;
+    }
+    this.christmasMusicGain.gain.setTargetAtTime(level, now, tc);
+    this.christmasMusicFilter.frequency.setTargetAtTime(cutoff, now, tc);
+  }
+
+  /**
+   * Asynchronously fetch and decode bundled real SFX and winter score (.ogg) in browser contexts.
+   * Each asset fails gracefully back to procedural synthesis if missing or offline.
+   */
+  private async loadSampleAssets(ctx: BaseAudioContext, gen: number): Promise<void> {
+    if (typeof fetch !== 'function') return;
+    const entries = Object.entries(SAMPLE_FILES) as Array<[SampleKey, string]>;
+    await Promise.all(
+      entries.map(async ([key, file]) => {
+        try {
+          const resp = await fetch(audioAssetUrl(file));
+          if (!resp.ok || gen !== this.loadGen || !this.started) return;
+          const ab = await resp.arrayBuffer();
+          if (gen !== this.loadGen || !this.started) return;
+          const decoded = await ctx.decodeAudioData(ab);
+          if (gen !== this.loadGen || !this.started || this.ctx !== ctx) return;
+          this.samples[key] = decoded;
+          this.onSampleDecoded(ctx, key, decoded);
+        } catch {
+          // Graceful fallback to existing procedural synthesis.
+        }
+      }),
+    );
+  }
+
+  private onSampleDecoded(ctx: BaseAudioContext, key: SampleKey, buf: AudioBuffer): void {
+    if (this.opts.beds !== false) {
+      if (key === 'subwayAmbience' && !this.subwayBedGain && this.outdoorBus) {
+        this.subwayBedGain = this.startLoopedSample(ctx, buf, this.outdoorBus);
+        this.applySceneMix(0.6);
+      } else if (key === 'cityWinterNight' && !this.cityBedGain && this.outdoorBus) {
+        this.cityBedGain = this.startLoopedSample(ctx, buf, this.outdoorBus);
+        this.applySceneMix(0.6);
+      } else if (key === 'kitchenSimmer' && !this.simmerBedGain && this.indoorBus) {
+        this.simmerBedGain = this.startLoopedSample(ctx, buf, this.indoorBus);
+        this.applySceneMix(0.6);
+      }
+    }
+    if (key === 'christmasMusic' && MUSIC === 'christmas' && !this.christmasMusicGain && this.musicBus) {
+      const lp = stereo(ctx.createBiquadFilter());
+      lp.type = 'lowpass';
+      lp.frequency.value = 11000;
+      lp.Q.value = 0.5;
+      const duck = stereo(ctx.createGain());
+      duck.gain.value = 1;
+      const g = stereo(ctx.createGain());
+      g.gain.value = 0;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(lp);
+      lp.connect(duck);
+      duck.connect(g);
+      g.connect(this.musicBus);
+      src.start(0);
+      this.sampleSources.push(src);
+      this.christmasMusicFilter = lp;
+      this.christmasMusicDuck = duck;
+      this.christmasMusicGain = g;
+      this.applyMusicMix(1.0);
+    }
+  }
+
+  private startLoopedSample(ctx: BaseAudioContext, buf: AudioBuffer, dest: AudioNode): GainNode {
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const g = stereo(ctx.createGain());
+    g.gain.value = 0;
+    src.connect(g);
+    g.connect(dest);
+    src.start(0, this.rand() * Math.max(0.1, buf.duration * 0.5));
+    this.sampleSources.push(src);
+    return g;
+  }
+
+  private playSampleSlice(
+    buf: AudioBuffer,
+    opts: {
+      offset?: number;
+      duration?: number;
+      gain: number;
+      rate?: number;
+      pan?: number;
+      panEnd?: number;
+      attack?: number;
+      release?: number;
+      at?: number;
+      dest?: AudioNode;
+    },
+  ): void {
+    if (!this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime + (opts.at ?? 0);
+    const offset = Math.max(0, Math.min(buf.duration - 0.02, opts.offset ?? 0));
+    const maxDur = Math.max(0.02, buf.duration - offset);
+    const rate = opts.rate ?? 1;
+    const rawDur = Math.min(maxDur, opts.duration ?? maxDur);
+    const playDur = rawDur / rate;
+    const attack = Math.max(0.004, Math.min(playDur * 0.35, opts.attack ?? 0.006));
+    const release = Math.max(0.015, Math.min(playDur * 0.5, opts.release ?? 0.04));
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, t0);
+
+    const g = stereo(ctx.createGain());
+    g.gain.value = 0;
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(Math.max(EPS, opts.gain), t0 + attack);
+    const fadeStart = Math.max(t0 + attack, t0 + playDur - release);
+    g.gain.setValueAtTime(Math.max(EPS, opts.gain), fadeStart);
+    g.gain.linearRampToValueAtTime(0, t0 + playDur);
+
+    const dest = opts.dest ?? this.sfxBus;
+    src.connect(g);
+    g.connect(this.panNode(opts.pan, opts.panEnd, t0, t0 + playDur, dest));
+    src.start(t0, offset, rawDur);
+    src.stop(t0 + playDur + 0.02);
   }
 
   private makeGain(value: number, dest: AudioNode): GainNode {
@@ -1140,9 +1399,30 @@ export class SoundEngine {
   // Foley (public API used by the engine)
   // ---------------------------------------------------------------------------
 
-  /** Muffled NYC subway train departing: rumble swell, wheel clacks, air rush sweeping past. */
+  /** Muffled NYC subway train departing: real canned metro traction/rail departure with procedural fallback. */
   public playTrainDepart(): void {
     if (!this.canPlay()) return;
+    if (this.samples.subwayTrain && this.ctx) {
+      this.playSampleSlice(this.samples.subwayTrain, {
+        offset: 0,
+        duration: 8.8,
+        gain: 0.28,
+        pan: -0.3,
+        panEnd: 0.42,
+        attack: 0.14,
+        release: 1.1,
+      });
+      // Subtle low sub-rumble floor under the real recording
+      this.noise({ color: 'brown', type: 'lowpass', freq: 95, freqEnd: 75, q: 0.7, gain: 0.08, attack: 0.8, hold: 1.4, decay: 2.8 });
+      // Gently duck the Christmas score while the train pulls out, then recover smoothly
+      if (this.christmasMusicDuck) {
+        const now = this.ctx.currentTime;
+        this.christmasMusicDuck.gain.cancelScheduledValues(now);
+        this.christmasMusicDuck.gain.setTargetAtTime(0.55, now, 0.25);
+        this.christmasMusicDuck.gain.setTargetAtTime(1.0, now + 4.8, 1.0);
+      }
+      return;
+    }
     this.noise({ color: 'brown', type: 'lowpass', freq: 140, freqEnd: 110, q: 0.7, gain: 0.2, attack: 1.1, hold: 0.5, decay: 2.6 });
     this.tone({ type: 'sawtooth', freq: 70, freqEnd: 170, gain: 0.025, attack: 0.6, hold: 0.6, decay: 2.2, lowpass: 320, pan: -0.2 });
     this.noise({ color: 'pink', freq: 700, freqEnd: 1900, q: 0.7, gain: 0.07, attack: 1.2, decay: 2.2, pan: -0.7, panEnd: 0.8 });
@@ -1158,7 +1438,7 @@ export class SoundEngine {
     }
   }
 
-  /** Distinct, subtle surfaces: snow crunch vs bare pavement vs tile vs warm wood/slippers. */
+  /** Distinct, subtle surfaces: real canned snow crunch vs pavement vs tile vs warm wood/slippers. */
   public playFootstep(surface: FootstepSurface): void {
     if (!this.canPlay()) return;
     const pan = (this.rand() - 0.5) * 0.16;
@@ -1166,7 +1446,22 @@ export class SoundEngine {
     const k = 0.7; // footstep level trim
     switch (surface) {
       case 'snow': {
-        // Compacting crunch: tiny bright ice grains over a soft padded thud.
+        if (this.samples.snowFootsteps) {
+          let slot = Math.floor(this.rand() * SNOW_STEP_SLOTS);
+          if (slot === this.lastSnowSlot) slot = (slot + 1) % SNOW_STEP_SLOTS;
+          this.lastSnowSlot = slot;
+          this.playSampleSlice(this.samples.snowFootsteps, {
+            offset: slot * SNOW_STEP_STRIDE + 0.01,
+            duration: 0.62,
+            gain: 0.145 * r,
+            rate: 0.94 + this.rand() * 0.12,
+            pan,
+            attack: 0.006,
+            release: 0.055,
+          });
+          break;
+        }
+        // Compacting crunch fallback: tiny bright ice grains over a soft padded thud.
         this.noise({ color: 'brown', type: 'lowpass', freq: 260, q: 0.7, gain: k * 0.2 * r, attack: 0.015, decay: 0.11, pan });
         const grains = 6 + Math.floor(this.rand() * 4);
         for (let i = 0; i < grains; i++) {
@@ -1215,6 +1510,19 @@ export class SoundEngine {
       this.doorShut(this.scene === 'building');
       return;
     }
+    if (this.samples.doorOpenClose) {
+      this.playSampleSlice(this.samples.doorOpenClose, {
+        offset: DOOR_OPEN_SLICE[0],
+        duration: DOOR_OPEN_SLICE[1],
+        gain: 0.19,
+        rate: 0.97 + this.rand() * 0.06,
+        pan: 0.08,
+        attack: 0.004,
+        release: 0.04,
+      });
+      this.playDoorSwing(0.14);
+      return;
+    }
     this.noise({ color: 'white', freq: 3200, q: 4, gain: 0.14, attack: 0.002, decay: 0.016 });
     this.tone({ freq: 2650, gain: 0.02, attack: 0.002, decay: 0.09 });
     this.noise({ color: 'white', freq: 2400, q: 3.5, gain: 0.1, attack: 0.002, decay: 0.02, at: 0.085 });
@@ -1230,6 +1538,23 @@ export class SoundEngine {
   }
 
   private doorShut(glass: boolean): void {
+    if (this.samples.doorOpenClose) {
+      this.playSampleSlice(this.samples.doorOpenClose, {
+        offset: DOOR_CLOSE_SLICE[0],
+        duration: DOOR_CLOSE_SLICE[1],
+        gain: 0.19,
+        rate: 0.96 + this.rand() * 0.06,
+        pan: 0.08,
+        attack: 0.004,
+        release: 0.05,
+      });
+      if (glass) {
+        for (let i = 0; i < 3; i++) {
+          this.noise({ color: 'white', freq: 3400 + i * 260, q: 9, gain: 0.012 * (1 - i / 4), attack: 0.002, decay: 0.03, at: 0.14 + i * 0.022, pan: 0.15 });
+        }
+      }
+      return;
+    }
     // Heavy door body meeting the frame, the latch catching, the glass pane buzzing.
     this.noise({ color: 'brown', freq: 380, freqEnd: 260, q: 0.8, gain: 0.05, attack: 0.08, decay: 0.12 });
     this.tone({ type: 'triangle', freq: 95, freqEnd: 58, gain: 0.14, attack: 0.003, decay: 0.2, at: 0.1 });
@@ -1245,6 +1570,18 @@ export class SoundEngine {
   /** Apartment door closing behind him: the street falls away. */
   public playDoorClose(): void {
     if (!this.canPlay()) return;
+    if (this.samples.doorOpenClose) {
+      this.playSampleSlice(this.samples.doorOpenClose, {
+        offset: DOOR_CLOSE_SLICE[0],
+        duration: DOOR_CLOSE_SLICE[1],
+        gain: 0.18,
+        at: 0.12,
+        pan: -0.06,
+        attack: 0.004,
+        release: 0.06,
+      });
+      return;
+    }
     this.noise({ color: 'brown', freq: 420, freqEnd: 300, q: 0.8, gain: 0.04, attack: 0.15, decay: 0.25 });
     this.tone({ type: 'triangle', freq: 110, freqEnd: 66, gain: 0.14, attack: 0.004, decay: 0.18, at: 0.32 });
     this.noise({ color: 'brown', type: 'lowpass', freq: 220, q: 0.7, gain: 0.1, attack: 0.003, decay: 0.12, at: 0.32 });
@@ -1282,10 +1619,24 @@ export class SoundEngine {
     });
   }
 
-  /** Signature dinner moment: ceramic bowl sliding across wood, then a clear placement. */
+  /** Signature dinner moment: ceramic bowl sliding across wood, then a real ceramic placement ring. */
   public playCeramicBowl(): void {
     if (!this.canPlay()) return;
-    this.noise({ color: 'brown', freq: 900, freqEnd: 700, q: 1.4, gain: 0.06, attack: 0.08, hold: 0.14, decay: 0.12 });
+    // Gentle ceramic foot sliding across the wooden table
+    this.noise({ color: 'brown', freq: 900, freqEnd: 700, q: 1.4, gain: 0.045, attack: 0.07, hold: 0.12, decay: 0.1 });
+    if (this.samples.bowlClink) {
+      this.playSampleSlice(this.samples.bowlClink, {
+        offset: BOWL_PLACE_SLICE[0],
+        duration: BOWL_PLACE_SLICE[1],
+        gain: 0.21,
+        rate: 0.98 + this.rand() * 0.04,
+        at: 0.24,
+        pan: 0.06,
+        attack: 0.004,
+        release: 0.12,
+      });
+      return;
+    }
     this.noise({ color: 'pink', freq: 2400, q: 1.2, gain: 0.015, attack: 0.08, hold: 0.1, decay: 0.1 });
     const at = 0.32;
     this.tone({ type: 'triangle', freq: 200, freqEnd: 86, gain: 0.1, attack: 0.004, decay: 0.14, at });
@@ -1300,9 +1651,26 @@ export class SoundEngine {
     }
   }
 
-  /** Bamboo chopsticks set down beside the bowl. */
+  /** Alias kept for callers invoking playBowlPlace. */
+  public playBowlPlace(): void {
+    this.playCeramicBowl();
+  }
+
+  /** Bamboo chopsticks / tableware set down beside the bowl. */
   public playChopsticks(): void {
     if (!this.canPlay()) return;
+    if (this.samples.bowlClink) {
+      this.playSampleSlice(this.samples.bowlClink, {
+        offset: CHOPSTICK_SLICE[0],
+        duration: CHOPSTICK_SLICE[1],
+        gain: 0.14,
+        rate: 0.96 + this.rand() * 0.08,
+        pan: -0.08,
+        attack: 0.004,
+        release: 0.05,
+      });
+      return;
+    }
     this.noise({ color: 'white', freq: 1150, q: 3, gain: 0.07, attack: 0.002, decay: 0.03 });
     this.tone({ type: 'triangle', freq: 1100, freqEnd: 800, gain: 0.06, attack: 0.002, decay: 0.04 });
     this.noise({ color: 'white', freq: 1500, q: 3, gain: 0.06, attack: 0.002, decay: 0.03, at: 0.07 });
@@ -1540,12 +1908,24 @@ export class SoundEngine {
     this.tone({ freq: 880, gain: 0.035, attack: 0.004, decay: 0.09, at: 0.16, pan: 0.35, lowpass: 2400 });
   }
 
-  /** Apartment door opening onto the family: latch, swing, and the warm room spilling out. */
+  /** Apartment door opening onto the family: real door latch, swing, and the warm room spilling out. */
   public playDoorGreeting(): void {
     if (!this.canPlay()) return;
-    this.noise({ color: 'white', freq: 2900, q: 4, gain: 0.09, attack: 0.002, decay: 0.018 });
-    this.playDoorSwing(0.06);
-    if (MUSIC !== 'none' && this.musicBus) {
+    if (this.samples.doorOpenClose) {
+      this.playSampleSlice(this.samples.doorOpenClose, {
+        offset: DOOR_OPEN_SLICE[0],
+        duration: DOOR_OPEN_SLICE[1],
+        gain: 0.18,
+        pan: 0.06,
+        attack: 0.004,
+        release: 0.05,
+      });
+      this.playDoorSwing(0.08);
+    } else {
+      this.noise({ color: 'white', freq: 2900, q: 4, gain: 0.09, attack: 0.002, decay: 0.018 });
+      this.playDoorSwing(0.06);
+    }
+    if (MUSIC === 'dinner' && this.musicBus) {
       [261.63, 329.63, 392.0].forEach((f, i) => {
         this.tone({ type: 'triangle', freq: f, gain: 0.04, attack: 0.25, decay: 2.6, at: 0.15 + i * 0.07, lowpass: 1200, dest: this.musicBus! });
       });
@@ -1602,6 +1982,20 @@ export class SoundEngine {
   }
 
   private jingle(volume: number, at = 0, pan = 0): void {
+    if (this.samples.sleighBells) {
+      this.playSampleSlice(this.samples.sleighBells, {
+        offset: this.rand() * Math.max(0.1, this.samples.sleighBells.duration - 1.2),
+        duration: 1.05,
+        gain: Math.min(0.09, volume * 3.8),
+        rate: 0.96 + this.rand() * 0.08,
+        at,
+        pan,
+        attack: 0.08,
+        release: 0.32,
+        dest: this.outdoorBus ?? undefined,
+      });
+      return;
+    }
     for (let i = 0; i < 3; i++) {
       const f = 2350 + this.rand() * 900;
       this.tone({ freq: f, gain: volume, attack: 0.002, decay: 0.22, at: at + i * 0.045, pan, dest: this.outdoorBus ?? undefined });

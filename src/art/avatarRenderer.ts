@@ -96,9 +96,9 @@ interface GearRig {
 
 const BUILD_SCALE: Record<string, number> = { child: 0.78, youth: 0.94, adult: 1, elder: 0.94 };
 
-function animalGearRig(species: AnimalSpecies): GearRig {
+function animalGearRig(species: AnimalSpecies, back = false): GearRig {
   const r = ANIMAL_RIGS[species] ?? ANIMAL_RIGS.cat;
-  return { ...r, scale: 1, human: false, back: false, eyes: getAnimalEyes(species) };
+  return { ...r, scale: 1, human: false, back, eyes: getAnimalEyes(species) };
 }
 
 /** Top row of the animal's eyes (headwear and ear cups must stay above it). */
@@ -385,8 +385,8 @@ function drawHeadwear(
   if (hat === 'ushanka') {
     const hw = brimHalf(rig, 5, 6);
     const w = hw * 2 + 1;
-    // Animals: ear flaps stop above the eyes.
-    const flap = rig.human ? 3 : Math.max(0, Math.min(3, animalEyeTop(rig) - 2 - (y + 3)));
+    // Animals: ear flaps stop above the eyes in front view; full cozy flaps in back view.
+    const flap = rig.human || rig.back ? 3 : Math.max(0, Math.min(3, animalEyeTop(rig) - 2 - (y + 3)));
     ctx.fillStyle = OUTLINE;
     ctx.fillRect(x - hw - 1, y - 2, w + 2, 6);
     if (flap > 0) {
@@ -458,8 +458,15 @@ function drawHeadwear(
 
 function drawBackpack(ctx: CanvasRenderingContext2D, rig: GearRig): void {
   // Front-facing humans: shift the pack back so its edge peeks out behind the body.
-  const bx = rig.human && !rig.back ? rig.backX - 5 : rig.backX;
-  const by = rig.backY;
+  // Back-facing animals: sit the mini pack squarely on the back/shoulders.
+  let bx = rig.backX;
+  let by = rig.backY;
+  if (rig.human && !rig.back) {
+    bx = rig.backX - 5;
+  } else if (!rig.human && rig.back) {
+    bx = Math.round((rig.backX + rig.neckX) * 0.5) - 1;
+    by = Math.min(-11, Math.max(rig.backY + 2, rig.neckY - 2));
+  }
   const w = rig.mini ? 5 : Math.max(5, Math.round(7 * rig.scale));
   const h = rig.mini ? 6 : Math.max(7, Math.round(11 * rig.scale));
   ctx.fillStyle = OUTLINE;
@@ -496,8 +503,9 @@ function drawCane(ctx: CanvasRenderingContext2D, rig: GearRig): void {
 
 /** Winter camellia hairpin: red petals, gold stamen, a single glossy leaf. */
 function drawCamellia(ctx: CanvasRenderingContext2D, rig: GearRig): void {
-  // Humans: pinned at the temple behind the eyes (independent of hair volume); animals: by the ear.
-  const fx = rig.human ? rig.eyeX - 6 : rig.headX - 3;
+  // Humans: pinned at the near temple in front view, and by the visible cheek/ear side in back view;
+  // animals: tucked by the near ear on the crown.
+  const fx = rig.human ? (rig.back ? rig.headX + 4 : rig.eyeX - 6) : rig.headX - 3;
   const fy = rig.human ? rig.eyeY - 4 : rig.headY;
   ctx.fillStyle = OUTLINE;
   ctx.fillRect(fx - 2, fy - 1, 5, 3);
@@ -1159,13 +1167,13 @@ export function drawNeighborAvatar(
   const species: Species = avatar.species || 'human';
   const animal = isAnimal(species);
   const facingRight = opt.dir === 'SE' || opt.dir === 'NE';
-  const backView = opt.dir === 'NE' || opt.dir === 'NW';
+  const backView = !opt.portrait && (opt.dir === 'NE' || opt.dir === 'NW');
   const step = opt.moving ? Math.floor(opt.animTime * 9) % 4 : 0;
   const reduced = Boolean(opt.reducedMotion);
   const alpha = opt.isGhost ? 0.88 : 1;
 
   // Resolve the fitted gear rig before drawing, so a backpack can sit behind the body.
-  const rig: GearRig = animal ? animalGearRig(species) : humanGearRig(assets, opt);
+  const rig: GearRig = animal ? animalGearRig(species, backView) : humanGearRig(assets, opt);
 
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -1189,19 +1197,33 @@ export function drawNeighborAvatar(
   ctx.save();
   ctx.translate(rx, ry + breatheY);
 
-  const backpackBehind = avatar.accessory === 'backpack' && (animal || !backView);
-  const caneBehind = avatar.accessory === 'cane' && !animal && backView;
-  if (backpackBehind || caneBehind) {
+  const backpackBehind = avatar.accessory === 'backpack' && !backView;
+  const caneBehind = avatar.accessory === 'cane' && backView;
+  const carryBehind = animal && backView && avatar.carry !== 'none' && avatar.carry !== 'umbrella';
+  if (backpackBehind || caneBehind || carryBehind) {
     ctx.save();
     if (!facingRight) ctx.scale(-1, 1);
-    drawAccessory(ctx, avatar.accessory, rig);
+    if (backpackBehind || caneBehind) drawAccessory(ctx, avatar.accessory, rig);
+    if (carryBehind) {
+      drawCarryProp(
+        ctx,
+        assets,
+        avatar.carry,
+        rig,
+        avatar.coat,
+        Boolean(opt.umbrellaOpen),
+        Boolean(opt.coldAir),
+        opt.time,
+        reduced,
+      );
+    }
     ctx.restore();
   }
 
   if (animal) {
     ctx.save();
     if (!facingRight) ctx.scale(-1, 1);
-    drawAnimalSprite(ctx, species, avatar.coat, avatar.scarf, step, opt.moving, opt.time, reduced);
+    drawAnimalSprite(ctx, species, avatar.coat, avatar.scarf, step, opt.moving, opt.time, reduced, backView);
     ctx.restore();
   } else {
     drawHumanBody(ctx, assets, opt);
@@ -1222,24 +1244,26 @@ export function drawNeighborAvatar(
   // Headwear, front accessories & carry props (mirrored cleanly with facing!)
   ctx.save();
   if (!facingRight) ctx.scale(-1, 1);
-  // Animal blush sparkles are drawn after the hat so the heart and star are never covered.
-  const lateBlush = animal && avatar.accessory === 'blush';
+  // Animal blush sparkles are drawn after the hat so the heart and star are never covered (front view only).
+  const lateBlush = animal && !backView && avatar.accessory === 'blush';
   if (avatar.accessory && avatar.accessory !== 'none' && !backpackBehind && !caneBehind && !lateBlush) {
     drawAccessory(ctx, avatar.accessory, rig, opt.time, reduced);
   }
   drawHeadwear(ctx, assets, avatar.hat, rig, avatar.coat, opt.time, reduced, avatar.scarf);
   if (lateBlush) drawAccessory(ctx, 'blush', rig, opt.time, reduced);
-  drawCarryProp(
-    ctx,
-    assets,
-    avatar.carry,
-    rig,
-    avatar.coat,
-    Boolean(opt.umbrellaOpen),
-    Boolean(opt.coldAir),
-    opt.time,
-    reduced,
-  );
+  if (!carryBehind) {
+    drawCarryProp(
+      ctx,
+      assets,
+      avatar.carry,
+      rig,
+      avatar.coat,
+      Boolean(opt.umbrellaOpen),
+      Boolean(opt.coldAir),
+      opt.time,
+      reduced,
+    );
+  }
   ctx.restore();
 
   ctx.restore();
@@ -1267,10 +1291,11 @@ export function drawNeighborAvatar(
 }
 
 function humanDrawOptions(opt: DrawNeighborOptions): DrawHumanOptions {
+  const dir: IsoDir = opt.portrait ? (opt.dir === 'NW' || opt.dir === 'SW' ? 'SW' : 'SE') : opt.dir;
   return {
     x: 0,
     y: 0,
-    dir: opt.dir,
+    dir,
     moving: opt.moving,
     animTime: opt.animTime,
     avatar: opt.avatar,

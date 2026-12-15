@@ -61,6 +61,16 @@ const JACKY_HEIGHT_WORLD = 62;
 
 const HUMAN_SPECIES: Species = 'human';
 const ANIMAL_SPECIES: Species[] = [
+  'robot',
+  'tinbot',
+  'snowman',
+  'dog',
+  'bird',
+  'octopus',
+  'anteater',
+  'croc',
+  'cow',
+  'squirrel',
   'cat',
   'rat',
   'pigeon',
@@ -1219,7 +1229,7 @@ async function bootstrap(): Promise<void> {
     btnRestart.textContent = s.replay;
     pauseKeys.textContent = s.pauseKeys;
 
-    dedicationLine1.textContent = keepName(s.dedicationLine1);
+    dedicationLine1.textContent = s.dedicationLine1;
     dedicationLine2.textContent = s.dedicationLine2;
     btnReplay.textContent = engine.isCompanionMode() ? s.mpWalkAgain : s.replay;
 

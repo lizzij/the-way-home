@@ -13,6 +13,7 @@ import {
   type AnimalRig,
   type Grid,
   type Gait,
+  type Pose,
   type SpeciesDef,
   SWAY,
   bez,
@@ -27,6 +28,10 @@ import {
 
 export type SetASpecies = 'cat' | 'rat' | 'pigeon' | 'shiba' | 'raccoon' | 'fox' | 'panda';
 
+export type SetASpeciesDef = SpeciesDef & {
+  drawBack?(g: Grid, p: Pose): void;
+};
+
 export const RIGS_SET_A: Record<SetASpecies, AnimalRig> = {
   cat: { headX: 5, headY: -24, eyeX: 7, eyeY: -18, neckX: 5, neckY: -11, backX: -8, backY: -16, handX: 13, handY: -10, topY: -27, shadowRx: 11, mini: true },
   rat: { headX: 5, headY: -18, eyeX: 6, eyeY: -13, neckX: 4, neckY: -7, backX: -6, backY: -13, handX: 14, handY: -7, topY: -22, shadowRx: 10, mini: true },
@@ -34,7 +39,7 @@ export const RIGS_SET_A: Record<SetASpecies, AnimalRig> = {
   shiba: { headX: 5, headY: -24, eyeX: 7, eyeY: -18, neckX: 5, neckY: -11, backX: -8, backY: -16, handX: 14, handY: -10, topY: -28, shadowRx: 11, mini: true },
   raccoon: { headX: 5, headY: -24, eyeX: 7, eyeY: -18, neckX: 5, neckY: -11, backX: -8, backY: -16, handX: 14, handY: -10, topY: -27, shadowRx: 11, mini: true },
   fox: { headX: 5, headY: -24, eyeX: 7, eyeY: -18, neckX: 5, neckY: -11, backX: -7, backY: -16, handX: 14, handY: -10, topY: -29, shadowRx: 11, mini: true },
-  panda: { headX: 5, headY: -25, eyeX: 6, eyeY: -18, neckX: 4, neckY: -11, backX: -8, backY: -17, handX: 13, handY: -10, topY: -27, shadowRx: 12, mini: true },
+  panda: { headX: 5, headY: -25, eyeX: 7, eyeY: -18, neckX: 4, neckY: -11, backX: -8, backY: -17, handX: 13, handY: -10, topY: -27, shadowRx: 12, mini: true },
 };
 
 // ---------------------------------------------------------------------------
@@ -79,11 +84,62 @@ function puffTail(
   }
 }
 
+/** Back-view quadruped legs: front pair steps further up-right (behind), hind pair closer. */
+function backStubbyLegs(
+  g: Grid,
+  gt: Gait,
+  farRamp: string,
+  farPaw: string,
+  nearRamp: string,
+  nearPaw: string,
+  xs: readonly [number, number, number, number] = [-9, -6, 0, 3],
+  pawRows = 2,
+): void {
+  const [backNear, backFar, frontFar, frontNear] = xs;
+  leg(g, frontFar, 3, -7, gt.a + 1, gt.dxA, farRamp, farPaw, pawRows);
+  leg(g, frontNear, 3, -7, gt.b + 1, gt.dxB, farRamp, farPaw, pawRows);
+  leg(g, backFar, 3, -7, gt.b, gt.dxB, farRamp, farPaw, pawRows);
+  leg(g, backNear, 3, -7, gt.a, gt.dxA, nearRamp, nearPaw, pawRows);
+}
+
+/** Cozy knitted scarf seen from 3/4 back view: collar wrap + knot + fluttering back tail. */
+function backScarf(
+  g: Grid,
+  p: Pose,
+  x: number,
+  y: number,
+  w: number,
+  knotX: number,
+  tailLen = 4,
+): void {
+  if (!p.scarf || w < 3) return;
+  const mid = (w - 1) / 2;
+  for (let i = 0; i < w; i++) {
+    const norm = mid > 0 ? Math.abs(i - mid) / mid : 0;
+    const dy = norm < 0.6 ? 0 : 1;
+    const edge = i === 0 || i === w - 1;
+    g.put(x + i, y + dy, edge ? 'T' : i % 3 === 1 ? 'V' : 'S');
+    g.put(x + i, y + dy + 1, edge ? 'U' : i % 3 === 2 ? 'U' : 'T');
+  }
+  const knotY = y + 1;
+  g.put(knotX, knotY, 'V');
+  g.put(knotX + 1, knotY, 'S');
+  g.put(knotX, knotY + 1, 'T');
+  g.put(knotX + 1, knotY + 1, 'U');
+  const flutter = p.moving ? (p.step & 1 ? -1 : 0) : p.sway < 0 ? -1 : 0;
+  for (let j = 1; j <= tailLen; j++) {
+    const drift = j >= 2 ? Math.round((j - 1) * -0.5) + (j >= tailLen - 1 ? flutter : 0) : 0;
+    const last = j === tailLen;
+    g.put(knotX + drift, knotY + j, last ? 'V' : j === 1 ? 'S' : 'T');
+    g.put(knotX + 1 + drift, knotY + j, last ? 'S' : 'U');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Species
 // ---------------------------------------------------------------------------
 
-export const ANIMALS_SET_A: Record<SetASpecies, SpeciesDef> = {
+export const ANIMALS_SET_A: Record<SetASpecies, SetASpeciesDef> = {
   // 1. Mochi Ginger Bodega Kitty
   cat: {
     pal: {
@@ -146,10 +202,45 @@ export const ANIMALS_SET_A: Record<SetASpecies, SpeciesDef> = {
       g.put(8, -15 + hy, 'K', 'p');
       g.put(7, -14 + hy, 'q', 'p');
       cuteScarf(g, p, 0, -12 + bob, 10, 1, 4, 1);
-      // Whiskers
       // Soft short whiskers
       g.line(12, -16 + hy, 14, -17 + hy, 'b', 'o');
       g.line(12, -15 + hy, 14, -14 + hy, 'b', 'o');
+    },
+    drawBack(g, p) {
+      const gt = gait(p, 2);
+      const bob = gt.bob;
+      const sw = p.moving ? SWAY[p.step & 3] : p.sway;
+      const hy = bob;
+      const tw = p.ear ? 1 : 0;
+      backStubbyLegs(g, gt, '43', 'c', '231', 'ab');
+      // Back of triangular ears (outer ginger fur, no pink inside) + round back of head
+      ear(g, 10, -22 + hy, 5, 5, 0.8, '3', '2');
+      ear(g, 0, -22 + hy + tw, 5, 5, -0.8 - tw, '2', '3');
+      mochiHead(g, 5, -18 + hy, 7.4, 6.4, '1234');
+      // Subtle tabby crown & nape stripes on the back of the head
+      for (const sx of [3, 5, 7]) {
+        g.put(sx, -23 + hy, '3', 'p');
+        g.put(sx, -22 + hy, '3', 'p');
+      }
+      g.put(1, -18 + hy, '3', 'p');
+      g.put(2, -17 + hy, '3', 'p');
+      // Plump striped loaf back in foreground
+      g.blob(-2.5, -8.5 + bob, 7.4, 4.9, '1234');
+      for (const sx of [-7, -4, -1]) {
+        g.put(sx, -12 + bob, '3', 'p');
+        g.put(sx, -11 + bob, '3', 'p');
+        g.put(sx - 1, -10 + bob, '3', 'p');
+      }
+      backScarf(g, p, 0, -12 + bob, 10, -1, 4);
+      // Big high curled fluffy tabby tail waving prominently in foreground!
+      const tp = bez([-7, -8 + bob], [-16, -11 + bob], [-11 + sw, -21 + bob], 9);
+      puffTail(
+        g,
+        tp,
+        (i) => (i < 2 ? 1.6 : 2.1),
+        (i) => (i >= 8 ? 'aabc' : i % 3 === 1 ? '3334' : '1234'),
+      );
+      g.blob(tp[9][0] + 1.6, tp[9][1] + 0.6, 1.5, 1.4, 'aabb');
     },
   },
 
@@ -207,6 +298,33 @@ export const ANIMALS_SET_A: Record<SetASpecies, SpeciesDef> = {
       cuteScarf(g, p, 0, -8 + bob, 8, 1, 2, 1);
       g.line(13, -10 + hy, 14, -11 + hy, 'c', 'o');
       g.line(13, -9 + hy, 14, -8 + hy, 'c', 'o');
+    },
+    drawBack(g, p) {
+      const s = p.step & 3;
+      const bob = p.moving ? (s & 1 ? -1 : 0) : 0;
+      const la = p.moving && (s === 0 || s === 2) ? 1 : 0;
+      const lb = p.moving && (s === 1 || s === 3) ? 1 : 0;
+      const wag = p.moving ? SWAY[s] : p.sway;
+      const hy = bob;
+      const tw = p.ear ? 1 : 0;
+      leg(g, 4, 2, -5, la + 1, 0, '43', 'q');
+      leg(g, 1, 3, -5, lb + 1, -lb, '43', 'q');
+      leg(g, -5, 2, -5, lb, 0, '43', 'q');
+      leg(g, -7, 3, -5, la, la, '23', 'p');
+      // Tiny snout peeking right + back of big round grey ears (outer fur) + round head back
+      g.blob(11.0, -10.8 + hy, 1.8, 1.5, '1123');
+      g.put(12, -11 + hy, 'p');
+      g.blob(9.2, -17.6 + hy - tw, 3.6, 3.6, '2344');
+      mochiHead(g, 5, -12.6 + hy, 6.2, 5.4, '1234', 2);
+      g.blob(0.6, -17.4 + hy, 3.5, 3.5, '1234');
+      // Chubby grey bean back in foreground
+      g.blob(-1.5, -6.5 + bob, 6.6, 4.4, '1234');
+      backScarf(g, p, 0, -8 + bob, 8, -1, 2);
+      // Delicate curling rosy tail in foreground
+      const tp = bez([-6, -5 + bob], [-15, -3], [-13 + wag, -12 + bob], 14);
+      tp.forEach(([x, y], i) => g.put(x, y, i % 5 === 2 ? 'q' : 'p'));
+      const [ex, ey] = tp[tp.length - 1];
+      g.put(ex + 1, ey - 1, 'p');
     },
   },
 
@@ -276,6 +394,44 @@ export const ANIMALS_SET_A: Record<SetASpecies, SpeciesDef> = {
       cheekBlush(g, 7 + hx, -18 + bob, 2, 'R');
       cuteScarf(g, p, 1 + Math.round(hx * 0.5), -14 + bob, 7, 1, 3, 1);
     },
+    drawBack(g, p) {
+      const s = p.step & 3;
+      const la = p.moving && s === 3 ? 1 : 0;
+      const lb = p.moving && s === 1 ? 1 : 0;
+      const bob = p.moving && s & 1 ? -1 : 0;
+      const hd = p.moving ? [0, 1, 2, 1][s] : 0;
+      const flap = p.moving ? (s === 1 ? -1 : 0) : p.ph === 2 ? -1 : 0;
+      const foot = (x: number, lift: number): void => {
+        g.rect(x, -4 - lift, 1, 3 - lift, 'j');
+        g.rect(x - 1, -2 - lift, 3, 1, 'i');
+        g.put(x + 2, -2 - lift, 'j');
+      };
+      foot(1, la + 1);
+      foot(-2, lb);
+      // Petite beak tip peeking right + round back of head + full iridescent collar shimmer
+      const hx = hd;
+      g.put(10 + hx, -19 + bob, 'e');
+      g.put(11 + hx, -19 + bob, 'f');
+      g.blob(4 + hx * 0.5, -15 + bob, 3.4, 3, '1234');
+      g.blob(4.6 + hx, -19 + bob, 4.8, 4.6, '1234');
+      for (let x = 0; x <= 8; x++) {
+        const cx = x + Math.round(hx * 0.5);
+        g.paintOver(cx, -15 + bob, x % 2 ? 'G' : 'g', '1234');
+        g.paintOver(cx, -14 + bob, x % 2 ? 'g' : 'm', '1234');
+        g.paintOver(cx, -13 + bob, x % 2 ? 'n' : 'm', '1234');
+      }
+      // Ultra-round puffed back + folded wings with dark wing bars
+      g.blob(-0.5, -9 + bob, 7, 6.4, '1234');
+      g.blob(-3, -8.6 + bob + flap, 4.6, 3.4, '2334', 'p');
+      g.line(-6, -9 + bob + flap, -1, -9 + bob + flap, 'd', 'p');
+      g.line(-6, -7 + bob + flap, -2, -7 + bob + flap, 'd', 'p');
+      g.blob(3.0, -8.8 + bob + flap, 3.2, 3.0, '2334', 'p');
+      g.line(1, -9 + bob + flap, 4, -9 + bob + flap, 'd', 'p');
+      backScarf(g, p, 1 + Math.round(hx * 0.5), -14 + bob, 7, 0, 3);
+      // Fanned tail with dark band in foreground
+      const tl = bez([-5, -9 + bob], [-9, -9 + bob], [-11, -6 + bob], 3);
+      puffTail(g, tl, (i) => 1.9 - i * 0.2, (i) => (i === 3 ? 'dddd' : '2334'));
+    },
   },
 
   // 4. Fluffy marshmallow shiba inu
@@ -335,6 +491,28 @@ export const ANIMALS_SET_A: Record<SetASpecies, SpeciesDef> = {
       g.put(7, -14 + hy, 'K', 'p');
       g.put(8, -14 + hy, p.blink ? 'K' : 'p', 'p');
       cuteScarf(g, p, 0, -12 + bob, 10, 1, 4, 1);
+    },
+    drawBack(g, p) {
+      const gt = gait(p, 2);
+      const bob = gt.bob;
+      const wag = p.moving ? SWAY[p.step & 3] : p.sway;
+      const hy = bob;
+      const tw = p.ear ? 1 : 0;
+      backStubbyLegs(g, gt, '43', 'c', '231', 'ab');
+      // Subtle cream snout edge peeking right, back of perky triangular ears, plush back of head
+      g.blob(11.4, -14.8 + hy, 2.0, 1.6, 'aabc');
+      ear(g, 9.5, -22 + hy, 5, 6, 0.4, '3', '2');
+      ear(g, 0.5, -22 + hy + tw, 5, 6, -0.4 - tw, '2', '3');
+      mochiHead(g, 5, -18 + hy, 7.4, 6.4, '1234', 2.4);
+      // Chubby golden back in foreground
+      g.blob(-2.5, -8.5 + bob, 7.4, 4.9, '1234');
+      backScarf(g, p, 0, -12 + bob, 10, -1, 4);
+      // Extra-fluffy curled cinnamon-roll donut tail right on the rump in foreground!
+      const tx = -6.5 + wag;
+      const ty = -12.5 + bob;
+      g.blob(tx, ty, 4.1, 3.8, '1123');
+      g.disc(tx + 0.4, ty + 0.4, 2.2, 1.9, 'b', 'p');
+      g.disc(tx + 0.4, ty + 0.4, 0.9, 0.9, '2', 'p');
     },
   },
 
@@ -406,6 +584,30 @@ export const ANIMALS_SET_A: Record<SetASpecies, SpeciesDef> = {
       g.put(8, -14 + hy, 'K', 'p');
       cuteScarf(g, p, 0, -12 + bob, 10, 1, 4, 1);
     },
+    drawBack(g, p) {
+      const gt = gait(p, 2);
+      const bob = gt.bob;
+      const sw = p.moving ? SWAY[p.step & 3] : p.sway;
+      const hy = bob;
+      const tw = p.ear ? 1 : 0;
+      backStubbyLegs(g, gt, 'ef', 'f', 'de', 'e');
+      // Subtle cheek fluff peeking right, back of white-rimmed ears, plush grey head back
+      g.blob(11.8, -14.8 + hy, 1.6, 1.3, 'aabb');
+      g.blob(9.8, -23 + hy, 2.8, 2.8, 'aabb');
+      g.blob(0.2, -23 + hy + tw, 2.8, 2.8, 'aabb');
+      mochiHead(g, 5, -18 + hy, 7.4, 6.4, '1234', 2.4);
+      // Round chonk grey back with subtle dark spine shading
+      g.blob(-2.5, -8.6 + bob, 7.6, 5.2, '1234');
+      g.line(-5, -11 + bob, 1, -11 + bob, 'd', 'p');
+      backScarf(g, p, 0, -12 + bob, 10, -1, 4);
+      // Super-bushy plush ringed tail waving prominently in foreground!
+      const tp = bez([-6, -8 + bob], [-13, -8 + bob], [-11 + sw, -18 + bob], 6);
+      for (let i = tp.length - 1; i >= 0; i--) {
+        const r = [2.4, 3, 3.4, 3.6, 3.5, 3.2, 2.7][i];
+        g.blob(tp[i][0], tp[i][1], r, r * 0.92, i % 2 ? 'deff' : '1234');
+      }
+      g.blob(tp[6][0] + 0.2, tp[6][1] - 0.6, 2.2, 2, 'deff');
+    },
   },
 
   // 6. Cozy storybook winter fox
@@ -460,6 +662,29 @@ export const ANIMALS_SET_A: Record<SetASpecies, SpeciesDef> = {
       g.put(13, -14 + hy, 'K', 'p');
       cuteScarf(g, p, 0, -12 + bob, 10, 1, 4, 1);
     },
+    drawBack(g, p) {
+      const gt = gait(p, 2);
+      const bob = gt.bob;
+      const sw = p.moving ? SWAY[p.step & 3] : p.sway;
+      const hy = bob;
+      const tw = p.ear ? 1 : 0;
+      backStubbyLegs(g, gt, 'ef', 'f', '23', 'de', [-9, -6, 0, 3], 2);
+      // Cute fox snout peeking right + back of big dark-tipped ears + round back of head
+      g.blob(11.6, -15.2 + hy, 2.4, 1.6, '1123');
+      g.put(14, -15 + hy, 'f');
+      ear(g, 9.5, -22 + hy, 6, 7, 0.6, '3', '2', 'f', 2);
+      ear(g, 0.5, -22 + hy + tw, 6, 7, -0.6 - tw, '2', '3', 'f', 2);
+      mochiHead(g, 5, -18 + hy, 7.2, 6.3, '1234', 2.4);
+      // Plump winter fox back in foreground
+      g.blob(-2.5, -8.5 + bob, 7.2, 4.8, '1234');
+      backScarf(g, p, 0, -12 + bob, 10, -1, 4);
+      // HUGE cloud-like bushy tail with snowy tip in foreground!
+      const tp = bez([-6, -8 + bob], [-13, -7 + bob], [-10 + sw, -18 + bob], 6);
+      const rad = [2.4, 3.2, 3.9, 4.2, 4, 3.6, 3.1];
+      for (let i = 0; i < tp.length - 1; i++) g.blob(tp[i][0], tp[i][1], rad[i], rad[i] * 0.94, '1234');
+      const end = tp[tp.length - 1];
+      g.blob(end[0], end[1] - 0.4, 3.2, 3, 'aabc');
+    },
   },
 
   // 7. Ultra roly-poly mochi dumpling panda
@@ -484,10 +709,10 @@ export const ANIMALS_SET_A: Record<SetASpecies, SpeciesDef> = {
       const bob = gt.bob;
       const roll = p.moving ? SWAY[s] : 0;
       // Chubby waddling stubby black paws
-      leg(g, -6 + roll, 4, -7, gt.b, 0, 'ef', 'f', 2);
-      leg(g, 2 + roll, 4, -7, gt.a, 0, 'ef', 'f', 2);
-      leg(g, -10 + roll, 4, -7, gt.a, 0, 'de', 'e', 2);
-      leg(g, -1 + roll, 4, -7, gt.b, 0, 'de', 'e', 2);
+      leg(g, -6 + roll, 4, -7, gt.b, gt.dxB, 'ef', 'f', 2);
+      leg(g, 2 + roll, 4, -7, gt.a, gt.dxA, 'ef', 'f', 2);
+      leg(g, -10 + roll, 4, -7, gt.a, gt.dxA, 'de', 'e', 2);
+      leg(g, -1 + roll, 4, -7, gt.b, gt.dxB, 'de', 'e', 2);
       // Squishy dumpling body + cozy black shoulder wrap curving down to the paws
       g.blob(-2.5 + roll, -9 + bob, 8, 5.8, '1234');
       for (let y = -16; y <= -3; y++) {
@@ -502,25 +727,50 @@ export const ANIMALS_SET_A: Record<SetASpecies, SpeciesDef> = {
       g.blob(10.4 + hx, -23.4 + hy - (p.ear ? 1 : 0), 2.8, 2.8, 'deff');
       // Big round snow-white head
       mochiHead(g, 5 + hx, -18.4 + hy, 7.6, 6.6, '1234', 2.4);
-      // Slightly angled oval eye patches (drooping softly outward)
-      g.blob(2.9 + hx, -18 + hy, 2, 2.5, 'gggg', 'p');
-      g.blob(2.2 + hx, -16.6 + hy, 1.3, 1.2, 'gggg', 'p');
-      g.blob(9.1 + hx, -18 + hy, 2, 2.5, 'gggg', 'p');
-      g.blob(9.8 + hx, -16.6 + hy, 1.3, 1.2, 'gggg', 'p');
-      // Clean snow-white muzzle & chin
-      g.blob(6.5 + hx, -13.8 + hy, 3.2, 1.9, 'aaaa', 'p');
-      cuteEye(g, 2 + hx, -19 + hy, p.blink, 'kawaii23', 'k', 'W');
+      // Slightly angled oval eye patches shifted cleanly 3/4 right
+      g.blob(3.8 + hx, -18 + hy, 2, 2.5, 'gggg', 'p');
+      g.blob(3.2 + hx, -16.6 + hy, 1.3, 1.2, 'gggg', 'p');
+      g.blob(9.8 + hx, -18 + hy, 1.9, 2.5, 'gggg', 'p');
+      g.blob(10.3 + hx, -16.6 + hy, 1.2, 1.2, 'gggg', 'p');
+      // Clean snow-white muzzle & chin shifted 3/4 right
+      g.blob(7.4 + hx, -13.8 + hy, 3.2, 1.9, 'aaaa', 'p');
+      cuteEye(g, 3 + hx, -19 + hy, p.blink, 'kawaii23', 'k', 'W');
       cuteEye(g, 9 + hx, -19 + hy, p.blink, 'kawaii23', 'k', 'W');
-      cheekBlush(g, 0 + hx, -14 + hy, 2, 'R');
+      cheekBlush(g, 1 + hx, -14 + hy, 2, 'R');
       cheekBlush(g, 11 + hx, -14 + hy, 2, 'R');
       // Sweet little nose + gentle smile
-      g.put(6 + hx, -15 + hy, 'f', 'p');
       g.put(7 + hx, -15 + hy, 'f', 'p');
-      g.put(5 + hx, -14 + hy, 'g', 'p');
-      g.put(6 + hx, -13 + hy, 'g', 'p');
+      g.put(8 + hx, -15 + hy, 'f', 'p');
+      g.put(6 + hx, -14 + hy, 'g', 'p');
       g.put(7 + hx, -13 + hy, 'g', 'p');
-      g.put(8 + hx, -14 + hy, 'g', 'p');
-      cuteScarf(g, p, -1 + hx, -12 + bob, 11, 0, 4, 1);
+      g.put(8 + hx, -13 + hy, 'g', 'p');
+      g.put(9 + hx, -14 + hy, 'g', 'p');
+      cuteScarf(g, p, -1 + hx, -12 + bob, 11, -1 + hx, 4, 1);
+    },
+    drawBack(g, p) {
+      const s = p.step & 3;
+      const gt = gait(p, 1);
+      const bob = gt.bob;
+      const roll = p.moving ? SWAY[s] : 0;
+      const hy = bob;
+      const hx = roll;
+      leg(g, 2 + roll, 4, -7, gt.a + 1, gt.dxA, 'ef', 'f', 2);
+      leg(g, -1 + roll, 4, -7, gt.b + 1, gt.dxB, 'ef', 'f', 2);
+      leg(g, -6 + roll, 4, -7, gt.b, gt.dxB, 'ef', 'f', 2);
+      leg(g, -10 + roll, 4, -7, gt.a, gt.dxA, 'de', 'e', 2);
+      // Plush round black ears + snow-white back of head
+      g.blob(10.4 + hx, -23.4 + hy - (p.ear ? 1 : 0), 2.8, 2.8, 'deff');
+      g.blob(-0.4 + hx, -23.4 + hy, 2.8, 2.8, 'deff');
+      mochiHead(g, 5 + hx, -18.4 + hy, 7.6, 6.6, '1234', 2.4);
+      // Plump snow-white rump + iconic black shoulder saddle across the back
+      g.blob(-2.5 + roll, -9 + bob, 8, 5.8, '1234');
+      for (let y = -15; y <= -6; y++) {
+        const x0 = -3 + Math.round((y + 15) * 0.25);
+        g.recolor(x0 + roll, y + bob, 7, 1, '1234', 'deef');
+      }
+      backScarf(g, p, -1 + hx, -12 + bob, 11, -1 + hx, 4);
+      // Cute round white pom-pom tail right on the rump in foreground!
+      g.blob(-8.2 + roll, -9.8 + bob, 2.1, 2.0, '1234');
     },
   },
 };

@@ -23,7 +23,7 @@ export type VerbKey =
   | 'umbrella'
   | 'wave';
 
-export type DialogId = 'greet' | 'dinner' | 'thanks';
+export type DialogId = 'greet' | 'ack' | 'dinner' | 'thanks';
 
 export interface DialogLine {
   speaker: string;
@@ -215,6 +215,7 @@ export type LocalizedStrings = CoreStrings & LegacyStrings;
 /** Spoken lines: Chinese line on the plaque with the English subtitle beneath. */
 export const DIALOG = {
   greet: { zh: '回来啦。', en: 'You’re home.' },
+  ack: { zh: '嗯。', en: 'Mm.' },
   dinner: { zh: '趁热吃。', en: 'Eat while it’s hot.' },
   thanks: { zh: '谢谢。', en: 'Thanks.' },
 } as const;
@@ -223,7 +224,7 @@ export function dialogLine(id: DialogId, lang: Lang): DialogLine {
   const s = STRINGS[lang];
   const line = DIALOG[id];
   // Every spoken line uses the same plaque: Chinese on top, English beneath.
-  const speaker = id === 'thanks' ? s.speakerNeighbor : s.speakerFamily;
+  const speaker = id === 'thanks' ? s.speakerNeighbor : id === 'ack' ? '' : s.speakerFamily;
   return { speaker, text: line.zh, translation: line.en };
 }
 
@@ -320,8 +321,8 @@ export const STRINGS: Record<Lang, LocalizedStrings> = {
     walkSignalWait: 'WAIT',
     walkSignalGo: 'WALK',
 
-    dedicationLine1: 'An imagined homecoming, dedicated to Jacky Liang.',
-    dedicationLine2: 'May everyone make it home safely.',
+    dedicationLine1: '面煮好了，平安回家',
+    dedicationLine2: 'noodles ready, come home safe',
 
     mpStartCta: 'Walk',
     mpRegisterTitle: 'Choose Companion',
@@ -539,8 +540,8 @@ export const STRINGS: Record<Lang, LocalizedStrings> = {
     walkSignalWait: '稍候',
     walkSignalGo: '通行',
 
-    dedicationLine1: '一段想象中的回家之路，谨以此献给 Jacky Liang。',
-    dedicationLine2: '愿每个人都能平安回家。',
+    dedicationLine1: '面煮好了，平安回家',
+    dedicationLine2: 'noodles ready, come home safe',
 
     mpStartCta: '同行',
     mpRegisterTitle: '选择同行伙伴',

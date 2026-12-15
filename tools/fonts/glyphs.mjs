@@ -16,10 +16,10 @@ const { STRINGS, DIALOG } = mod;
 
 // Strings typeset in the serif display face (see styles.css --font-display users).
 const DISPLAY_400 = [
-  'title', 'framing', 'aboutTitle', 'aboutLead', 'aboutQuote', 'aboutQuoteSource', 'aboutCredits', 'aboutFontCredit',
-  'pauseTitle', 'familyMessage', 'start', 'resume', 'close', 'replay', 'dedicationLine1', 'dedicationLine2', 'catDiscovery', 'neighborNod', 'loading',
+  'title', 'framing', 'pauseTitle', 'familyMessage', 'start', 'resume', 'close', 'replay',
+  'dedicationLine1', 'dedicationLine2', 'catDiscovery', 'neighborNod', 'loading',
 ];
-const DISPLAY_600 = ['title', 'pauseTitle', 'aboutTitle', 'loading', 'start', 'resume', 'close', 'replay'];
+const DISPLAY_600 = ['title', 'pauseTitle', 'loading', 'start', 'resume', 'close', 'replay'];
 
 const set400 = new Set();
 const set600 = new Set();

@@ -34,6 +34,7 @@ import {
 } from './animalGrid';
 import { ANIMALS_SET_A, RIGS_SET_A } from './animalsSetA';
 import { ANIMALS_SET_B, RIGS_SET_B } from './animalsSetB';
+import { ANIMALS_SET_C, RIGS_SET_C } from './animalsSetC';
 
 export type { AnimalRig, AnimalSpecies } from './animalGrid';
 
@@ -52,12 +53,26 @@ export const ANIMAL_SPECIES: readonly AnimalSpecies[] = [
   'duck',
   'frog',
   'capybara',
+  'robot',
+  'tinbot',
+  'snowman',
+  'dog',
+  'bird',
+  'octopus',
+  'anteater',
+  'croc',
+  'cow',
+  'squirrel',
 ];
 
-/** Gear anchors for every species (Set A + Set B), tuned to the drawn pixels. */
-export const ANIMAL_RIGS: Record<AnimalSpecies, AnimalRig> = { ...RIGS_SET_A, ...RIGS_SET_B };
+/** Gear anchors for every species (Set A + Set B + Set C), tuned to the drawn pixels. */
+export const ANIMAL_RIGS: Record<AnimalSpecies, AnimalRig> = { ...RIGS_SET_A, ...RIGS_SET_B, ...RIGS_SET_C };
 
-const DEFS: Record<AnimalSpecies, SpeciesDef> = { ...ANIMALS_SET_A, ...ANIMALS_SET_B };
+type DirectionalSpeciesDef = SpeciesDef & {
+  drawBack?(g: Grid, p: Pose): void;
+};
+
+const DEFS: Record<AnimalSpecies, DirectionalSpeciesDef> = { ...ANIMALS_SET_A, ...ANIMALS_SET_B, ...ANIMALS_SET_C };
 
 // ---------------------------------------------------------------------------
 // Palette assembly, frame cache & public draw entry point
@@ -123,18 +138,20 @@ function makePose(
   };
 }
 
-function poseKey(pose: Pose): string {
-  return `${pose.step}|${pose.moving ? 1 : 0}|${pose.blink ? 1 : 0}|${pose.ph}|${pose.ear}|${pose.scarf ? 1 : 0}`;
+function poseKey(pose: Pose, back = false): string {
+  return `${pose.step}|${pose.moving ? 1 : 0}|${pose.blink ? 1 : 0}|${pose.ph}|${pose.ear}|${pose.scarf ? 1 : 0}|${back ? 1 : 0}`;
 }
 
-function buildGrid(species: AnimalSpecies, pose: Pose): Grid {
-  const key = `${species}|${poseKey(pose)}`;
+function buildGrid(species: AnimalSpecies, pose: Pose, back = false): Grid {
+  const key = `${species}|${poseKey(pose, back)}`;
   const hit = gridCache.get(key);
   if (hit) return hit;
   const g = new Grid();
-  DEFS[species].draw(g, pose);
+  const def = DEFS[species];
+  if (back && def.drawBack) def.drawBack(g, pose);
+  else def.draw(g, pose);
   g.outline();
-  if (gridCache.size > 1200) gridCache.clear();
+  if (gridCache.size > 1600) gridCache.clear();
   gridCache.set(key, g);
   return g;
 }
@@ -159,8 +176,14 @@ function paintGrid(ctx: CanvasRenderingContext2D, g: Grid, pal: Map<string, stri
   }
 }
 
-function frameCanvas(species: AnimalSpecies, coat: CoatColor, scarf: ScarfColor, pose: Pose): HTMLCanvasElement | null {
-  const key = `${species}|${coat}|${scarf}|${poseKey(pose)}`;
+function frameCanvas(
+  species: AnimalSpecies,
+  coat: CoatColor,
+  scarf: ScarfColor,
+  pose: Pose,
+  back = false,
+): HTMLCanvasElement | null {
+  const key = `${species}|${coat}|${scarf}|${poseKey(pose, back)}`;
   if (frameCache.has(key)) return frameCache.get(key) ?? null;
   let c: HTMLCanvasElement | null = null;
   if (typeof document !== 'undefined') {
@@ -170,10 +193,10 @@ function frameCanvas(species: AnimalSpecies, coat: CoatColor, scarf: ScarfColor,
     const cx = c.getContext('2d');
     if (cx) {
       cx.imageSmoothingEnabled = false;
-      paintGrid(cx, buildGrid(species, pose), buildPalette(species, coat, scarf), 0, 0);
+      paintGrid(cx, buildGrid(species, pose, back), buildPalette(species, coat, scarf), 0, 0);
     } else c = null;
   }
-  if (frameCache.size > 1500) frameCache.clear();
+  if (frameCache.size > 2000) frameCache.clear();
   frameCache.set(key, c);
   return c;
 }
@@ -188,6 +211,7 @@ function resolveSpecies(species: AnimalSpecies | Species): AnimalSpecies {
  * the context for left-facing directions.
  *
  * @param step 0..3 walk/hop/waddle frame (ignored while standing)
+ * @param back true for 3/4 back-right view (NE, or NW when horizontally mirrored)
  */
 export function drawAnimalSprite(
   ctx: CanvasRenderingContext2D,
@@ -198,14 +222,15 @@ export function drawAnimalSprite(
   moving: boolean,
   time: number,
   reducedMotion: boolean,
+  back = false,
 ): void {
   const sp = resolveSpecies(species);
   const pose = makePose(sp, scarf, step, moving, time, reducedMotion);
-  const img = frameCanvas(sp, coat, scarf, pose);
+  const img = frameCanvas(sp, coat, scarf, pose, back);
   const prevSmooth = ctx.imageSmoothingEnabled;
   ctx.imageSmoothingEnabled = false;
   if (img) ctx.drawImage(img, -OX, -OY);
-  else paintGrid(ctx, buildGrid(sp, pose), buildPalette(sp, coat, scarf), -OX, -OY);
+  else paintGrid(ctx, buildGrid(sp, pose, back), buildPalette(sp, coat, scarf), -OX, -OY);
   ctx.imageSmoothingEnabled = prevSmooth;
 }
 

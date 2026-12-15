@@ -12,6 +12,7 @@
  * Every motion is slow and calm; under reducedMotion everything holds still (only the
  * progress-driven light changes remain).
  */
+import { drawIsoLightPool, drawQuadWindowGlow } from './fx/light';
 import { drawPixelShadow, drawWarmPixelGlow } from './pixelHelpers';
 
 const OUTLINE = '#161a24';
@@ -132,8 +133,16 @@ export function drawChangfenCart(
 
   ctx.save();
   drawPixelShadow(ctx, Math.round(x), Math.round(y) - 1, 18, 3, 0.36);
-  // Warm light pooled on the snow under the cart once the bulb is on.
-  if (lit > 0.01) drawWarmPixelGlow(ctx, L + 22, T + 33, 20, 0.22 * lit, 'amber');
+  // Warm light pooled along the 2:1 isometric sidewalk plane under the cart once the bulb is on.
+  if (lit > 0.01) {
+    drawIsoLightPool(ctx, x + 2, y - 1, 24, 10, {
+      tint: 'amber',
+      intensity: 0.42 * lit,
+      bands: 3,
+      ditherWidth: 0.65,
+      maxAlpha: 0.55,
+    });
+  }
 
   // --- Overhead frame: pole on the right, rod across the top -----------------------------
   R(29, 1, 3, 20, OUTLINE);
@@ -238,9 +247,14 @@ export function drawChangfenCart(
   R(24, 6, 1, 1, bulbCore);
   R(24, 8, 1, 1, mix('#4e4a42', '#f8d890', lit));
   if (lit > 0.01) {
-    drawWarmPixelGlow(ctx, L + 24, T + 7, 6 + 12 * lit, 0.55 * lit, 'amber');
-    // warm wash over the glass and steamer
-    drawWarmPixelGlow(ctx, L + 17, T + 15, 14, 0.16 * lit, 'amber');
+    drawWarmPixelGlow(ctx, L + 24, T + 7, 5 + 10 * lit, 0.5 * lit, 'amber');
+    // Warm wash adhering strictly to the glass steam cabinet pane
+    drawQuadWindowGlow(ctx, [L + 4, T + 10, L + 20, T + 10, L + 20, T + 19, L + 4, T + 19], {
+      tint: 'amber',
+      intensity: 0.5 * lit,
+      spill: 2,
+      pane: 0.4,
+    });
   }
 
   // --- Steam curling up from the steamer and the glass cabinet's vent ----------------------
@@ -572,24 +586,33 @@ interface WindowGlass {
   bot0: number;
   bot1: number;
   bar: number;
+  /** Optional diagonal foreground occluder edge [ox0, oy0, ox1, oy1] (e.g. fire-escape rail): glass stays strictly above it. */
+  occlude?: readonly [number, number, number, number];
+  /** Whether the bottom edge rests on an exposed stone sill (false when clipped by AC/fire-escape/viewport). */
+  hasSill?: boolean;
 }
 
+/**
+ * Pixel-verified recessed dark glass quads measured directly on iso_apartment.png:
+ * - Left-facing walls slope down-right (+0.5); right-facing walls slope up-right (-0.5).
+ * - Zero bleed onto stone lintels, sills, brickwork, AC units, or fire-escape ironwork.
+ */
 export const NEIGHBOR_WINDOWS: readonly WindowGlass[] = [
-  { x0: 156, x1: 171, top0: 179, top1: 183, bot0: 225, bot1: 230, bar: 0.42 }, // left bldg, upper
-  { x0: 476, x1: 493, top0: 160, top1: 152, bot0: 196, bot1: 203, bar: 0.42 }, // right bldg, upper (above fire escape)
-  { x0: 108, x1: 124, top0: 252, top1: 255, bot0: 283, bot1: 285, bar: 0.45 }, // left bldg, lower-left (above AC)
-  { x0: 529, x1: 547, top0: 134, top1: 127, bot0: 168, bot1: 166, bar: 0.45 }, // right bldg, upper (above AC)
-  { x0: 207, x1: 225, top0: 292, top1: 298, bot0: 340, bot1: 346, bar: 0.4 }, // floor below, left face
-  { x0: 154, x1: 172, top0: 272, top1: 277, bot0: 322, bot1: 326, bar: 0.42 }, // left bldg, lower
-  { x0: 477, x1: 493, top0: 259, top1: 253, bot0: 300, bot1: 296, bar: 0.42 }, // right bldg, lower
-  { x0: 345, x1: 362, top0: 325, top1: 319, bot0: 359, bot1: 359, bar: 0.45 }, // floor below, right face
-  { x0: 265, x1: 280, top0: 319, top1: 324, bot0: 359, bot1: 359, bar: 0.45 }, // floor below, left face
+  { x0: 156, x1: 171, top0: 177, top1: 185, bot0: 221, bot1: 229, bar: 0.5, hasSill: true }, // left bldg, upper (near apt door)
+  { x0: 477, x1: 492, top0: 169, top1: 162, bot0: 212, bot1: 205, bar: 0.5, occlude: [476, 206, 488, 212] }, // right bldg, upper (above fire escape)
+  { x0: 109, x1: 123, top0: 253, top1: 260, bot0: 283, bot1: 290, bar: 0.67 }, // left bldg, mid-left (strictly above AC)
+  { x0: 528, x1: 544, top0: 144, top1: 136, bot0: 175, bot1: 167, bar: 0.66 }, // right bldg, upper-right (strictly above AC)
+  { x0: 208, x1: 224, top0: 301, top1: 309, bot0: 346, bot1: 354, bar: 0.48, occlude: [208, 350, 224, 342] }, // floor below, left face (above fire escape)
+  { x0: 156, x1: 171, top0: 275, top1: 283, bot0: 319, bot1: 327, bar: 0.5, occlude: [156, 322, 164, 326] }, // left bldg, lower (above fire escape)
+  { x0: 477, x1: 492, top0: 271, top1: 264, bot0: 312, bot1: 305, bar: 0.48, occlude: [476, 306, 488, 312] }, // right bldg, lower (above fire escape)
+  { x0: 344, x1: 360, top0: 334, top1: 326, bot0: 378, bot1: 370, bar: 0.48 }, // floor below, right face (bottom viewport clipped)
+  { x0: 265, x1: 280, top0: 329, top1: 337, bot0: 373, bot1: 381, bar: 0.48 }, // floor below, left corner (bottom viewport clipped)
 ];
 
 /**
  * Softly light up to min(available, max(2, floor(litCount / 2))) of the dark outer windows,
  * staggered as dinnerProgress rises 0 -> 1: warm amber lamplight, half-drawn cream curtains,
- * crisp mullions, a faint warm glow on the brick. Calm and steady, never blinking.
+ * crisp mullions, and a geometry-adhering warm spill on the frame. Calm and steady, never blinking.
  */
 export function drawNeighborWindows(
   ctx: CanvasRenderingContext2D,
@@ -618,45 +641,82 @@ function drawLitWindow(ctx: CanvasRenderingContext2D, w: WindowGlass, a: number)
   const span = Math.max(1, w.x1 - w.x0);
   const cxMid = Math.round((w.x0 + w.x1) / 2);
   const topAt = (x: number) => Math.round(w.top0 + ((w.top1 - w.top0) * (x - w.x0)) / span);
-  const botAt = (x: number) => Math.round(w.bot0 + ((w.bot1 - w.bot0) * (x - w.x0)) / span);
-  const midY = Math.round((topAt(cxMid) + botAt(cxMid)) / 2);
+  const botFullAt = (x: number) => Math.round(w.bot0 + ((w.bot1 - w.bot0) * (x - w.x0)) / span);
+  const botAt = (x: number) => {
+    let b = Math.min(359, botFullAt(x));
+    if (w.occlude) {
+      const [ox0, oy0, ox1, oy1] = w.occlude;
+      const occY = Math.round(oy0 + ((oy1 - oy0) * (x - ox0)) / Math.max(1, ox1 - ox0));
+      if (occY < b) b = occY;
+    }
+    return b;
+  };
 
-  // faint warm spill on the surrounding brick
-  drawWarmPixelGlow(ctx, cxMid, midY, Math.max(14, (w.x1 - w.x0) * 1.3), 0.16 * a, 'amber');
+  // Faint warm frame spill adhering strictly to the slanted window polygon (no circular blob)
+  const bL = botAt(w.x0);
+  const bR = botAt(w.x1);
+  if (bL > w.top0 && bR > w.top1) {
+    drawQuadWindowGlow(ctx, [w.x0, w.top0, w.x1, w.top1, w.x1, bR, w.x0, bL], {
+      tint: 'amber',
+      intensity: 0.45 * a,
+      spill: 3,
+      pane: 0,
+      bands: 2,
+    });
+  }
 
   for (let x = w.x0; x <= w.x1; x++) {
     const t = topAt(x);
+    const bFull = botFullAt(x);
     const b = botAt(x);
     const h = b - t;
+    const hFull = bFull - t;
     if (h <= 0) continue;
     const edge = x - w.x0 < 3 || w.x1 - x < 3;
-    // warm interior: brighter low (a lamp inside), deeper amber near the head of the glass
-    ctx.fillStyle = `rgba(214, 136, 64, ${0.82 * a})`;
+    // Warm interior: brighter low (a lamp inside), deeper amber near the head of the glass
+    ctx.fillStyle = `rgba(214, 136, 64, ${(0.82 * a).toFixed(3)})`;
     ctx.fillRect(x, t, 1, h);
-    ctx.fillStyle = `rgba(255, 204, 128, ${0.7 * a})`;
-    ctx.fillRect(x, t + Math.round(h * 0.35), 1, h - Math.round(h * 0.35));
+    const midStart = t + Math.round(hFull * 0.35);
+    if (midStart < b) {
+      ctx.fillStyle = `rgba(255, 204, 128, ${(0.7 * a).toFixed(3)})`;
+      ctx.fillRect(x, midStart, 1, b - midStart);
+    }
     if (!edge) {
-      ctx.fillStyle = `rgba(255, 232, 178, ${0.45 * a})`;
-      ctx.fillRect(x, t + Math.round(h * 0.55), 1, Math.max(1, Math.round(h * 0.3)));
+      const hotStart = t + Math.round(hFull * 0.55);
+      const hotEnd = Math.min(b, hotStart + Math.max(1, Math.round(hFull * 0.3)));
+      if (hotEnd > hotStart) {
+        ctx.fillStyle = `rgba(255, 232, 178, ${(0.45 * a).toFixed(3)})`;
+        ctx.fillRect(x, hotStart, 1, hotEnd - hotStart);
+      }
     } else {
-      // half-drawn cream curtains at both sides
-      ctx.fillStyle = `rgba(244, 222, 184, ${0.85 * a})`;
-      ctx.fillRect(x, t + 1, 1, h - 1);
+      // Half-drawn cream curtains at both sides
+      ctx.fillStyle = `rgba(244, 222, 184, ${(0.85 * a).toFixed(3)})`;
+      ctx.fillRect(x, t + 1, 1, Math.max(0, h - 1));
       if ((x - w.x0) % 2 === 0) {
-        ctx.fillStyle = `rgba(200, 160, 120, ${0.6 * a})`;
-        ctx.fillRect(x, t + 1, 1, h - 1);
+        ctx.fillStyle = `rgba(200, 160, 120, ${(0.6 * a).toFixed(3)})`;
+        ctx.fillRect(x, t + 1, 1, Math.max(0, h - 1));
       }
     }
-    // crisp transom bar following the slant
-    ctx.fillStyle = `rgba(42, 28, 24, ${0.95 * a})`;
-    ctx.fillRect(x, t + Math.round(h * w.bar), 1, 1);
-    // head of the glass reads as the frame
+    // Crisp transom bar following the exact ±0.5 slant of the full window sash
+    const barY = t + Math.round(hFull * w.bar);
+    ctx.fillStyle = `rgba(42, 28, 24, ${(0.95 * a).toFixed(3)})`;
+    if (barY >= t && barY < b) ctx.fillRect(x, barY, 1, 1);
+    // Head of the glass reads as the recessed top frame
     ctx.fillRect(x, t, 1, 1);
   }
-  // center mullion
-  ctx.fillStyle = `rgba(42, 28, 24, ${0.95 * a})`;
-  ctx.fillRect(cxMid, topAt(cxMid), 1, botAt(cxMid) - topAt(cxMid));
-  // warm light catching the sill
-  ctx.fillStyle = `rgba(255, 208, 140, ${0.42 * a})`;
-  for (let x = w.x0; x <= w.x1; x++) ctx.fillRect(x, botAt(x) + 1, 1, 1);
+  // Center mullion
+  const midTop = topAt(cxMid);
+  const midBot = botAt(cxMid);
+  if (midBot > midTop) {
+    ctx.fillStyle = `rgba(42, 28, 24, ${(0.95 * a).toFixed(3)})`;
+    ctx.fillRect(cxMid, midTop, 1, midBot - midTop);
+  }
+  // Warm light catching the exposed stone sill only (never painted over AC units or fire escapes)
+  if (w.hasSill) {
+    ctx.fillStyle = `rgba(255, 208, 140, ${(0.38 * a).toFixed(3)})`;
+    for (let x = w.x0; x <= w.x1; x++) {
+      const sy = botAt(x) + 1;
+      if (sy <= 359) ctx.fillRect(x, sy, 1, 1);
+    }
+  }
 }

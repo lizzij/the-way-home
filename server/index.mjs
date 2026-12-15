@@ -31,17 +31,47 @@ const MIME = {
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
   '.mp4': 'video/mp4',
+  '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg; codecs=opus',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+};
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'SAMEORIGIN',
 };
 
 const ledger = new LedgerStore();
 const rooms = new RoomManager(ledger);
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-  const pathname = decodeURIComponent(url.pathname);
+  if (!req.url || req.url.length > 2048) {
+    res.writeHead(414, SECURITY_HEADERS);
+    res.end('URI Too Long');
+    return;
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { ...SECURITY_HEADERS, Allow: 'GET, HEAD' });
+    res.end('Method Not Allowed');
+    return;
+  }
+
+  let pathname;
+  try {
+    const url = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    res.writeHead(400, SECURITY_HEADERS);
+    res.end('Bad Request');
+    return;
+  }
 
   if (pathname === '/api/health') {
     res.writeHead(200, {
+      ...SECURITY_HEADERS,
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       'Access-Control-Allow-Origin': CORS_ORIGIN,
@@ -52,19 +82,21 @@ const server = http.createServer((req, res) => {
 
   if (pathname === '/api/ledger') {
     res.writeHead(200, {
+      ...SECURITY_HEADERS,
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       'Access-Control-Allow-Origin': CORS_ORIGIN,
     });
-    res.end(JSON.stringify({ ...ledger.getSummary(24), activeRooms: rooms.listRooms() }));
+    // Never expose live room codes publicly so private invite rooms stay private.
+    res.end(JSON.stringify(ledger.getSummary(24)));
     return;
   }
 
   // Serve built static assets from dist/
   let relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   let filePath = path.resolve(DIST_DIR, relPath);
-  if (!filePath.startsWith(DIST_DIR)) {
-    res.writeHead(403);
+  if (filePath !== DIST_DIR && !filePath.startsWith(DIST_DIR + path.sep)) {
+    res.writeHead(403, SECURITY_HEADERS);
     res.end('Forbidden');
     return;
   }
@@ -74,7 +106,7 @@ const server = http.createServer((req, res) => {
     if (!path.extname(relPath)) {
       filePath = path.join(DIST_DIR, 'index.html');
     } else {
-      res.writeHead(404);
+      res.writeHead(404, SECURITY_HEADERS);
       res.end('Not Found');
       return;
     }
@@ -84,7 +116,7 @@ const server = http.createServer((req, res) => {
   const contentType = MIME[ext] || 'application/octet-stream';
   const cacheControl = ext === '.html' ? 'no-cache' : 'public, max-age=300';
 
-  res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': cacheControl });
+  res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': contentType, 'Cache-Control': cacheControl });
   if (req.method === 'HEAD') {
     res.end();
     return;
@@ -92,7 +124,7 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(filePath).pipe(res);
 });
 
-const wss = attachWebSocketServer(server, '/ws');
+const wss = attachWebSocketServer(server, '/ws', { allowedOrigin: CORS_ORIGIN });
 wss.on('connection', (client) => {
   rooms.handleConnection(client);
 });

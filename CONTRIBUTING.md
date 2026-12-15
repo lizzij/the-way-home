@@ -28,7 +28,7 @@ npm run dev          # terminal 2: Vite dev server on :5173 (proxies /ws and /ap
 
 ## Great ways to contribute
 
-- **New playable NYC animals & outfits:** Add a species, hat, accessory, or carry prop in `src/art/avatarRenderer.ts`, register its ID in `src/engine/types.ts` and `server/ledgerStore.mjs`, and add a tile button in `index.html`.
+- **New playable companions & outfits:** Add a species in `src/art/animalsSetA.ts`–`animalsSetC.ts` (or headwear/accessory/carry prop in `src/art/avatarRenderer.ts`), register its ID in `src/engine/types.ts` and `server/ledgerStore.mjs`, and add a tile button in `index.html`.
 - **Neighborhood Easter eggs:** Small, gentle background details in `src/engine/gameEngine.ts` (subway, snowy street, SantaCon block, stoop).
 - **Accessibility & languages:** Improve screen-reader labels, touch ergonomics, or add additional community translations in `src/i18n/strings.ts`.
 - **Audio & soundscape:** Refine procedural Web Audio ambience or foley in `src/audio/soundEngine.ts`.

@@ -26,6 +26,16 @@ export const VALID_SPECIES = [
   'duck',
   'frog',
   'capybara',
+  'robot',
+  'tinbot',
+  'snowman',
+  'dog',
+  'bird',
+  'octopus',
+  'anteater',
+  'croc',
+  'cow',
+  'squirrel',
 ];
 export const VALID_SKINS = ['porcelain', 'warm', 'olive', 'golden', 'chestnut', 'deep'];
 export const VALID_HAIRS = ['short', 'bob', 'long', 'ponytail', 'bun', 'afro', 'braids', 'curly', 'bald', 'hijab'];
@@ -41,10 +51,31 @@ export const VALID_CARRIES = ['none', 'umbrella', 'coffee', 'lantern', 'pizza', 
 export const VALID_WISHES = ['safe_home', 'warm_noodles', 'walk_together', 'cold_night'];
 
 const BLOCKED_WORDS = [
-  'fuck', 'shit', 'bitch', 'cunt', 'dick', 'nigg', 'fagg', 'slut', 'whore', 'kill', 'nazi', 'hitler',
+  'fuck', 'shit', 'bitch', 'cunt', 'dick', 'cock', 'pussy', 'asshole', 'bastard',
+  'nigg', 'fagg', 'chink', 'gook', 'spic', 'kike', 'retard', 'slut', 'whore',
+  'rape', 'kill', 'murder', 'stomp', 'dead', 'die', 'nazi', 'hitler', 'kkk',
+  'http', 'www', '.com', '.net', '.org', '.gg',
+  '操你', '草泥', '傻逼', '煞笔', '妈的', '去死', '支那', '废物', '垃圾',
 ];
 
+// Keep public ledger free of free-text name griefing by default; set PERSIST_CUSTOM_NAMES=true to persist custom names.
+const PERSIST_CUSTOM_NAMES = process.env.PERSIST_CUSTOM_NAMES === 'true';
+
 const SEED_WALKERS = [
+  {
+    id: 'seed-17',
+    name: 'Robot',
+    avatar: { species: 'robot', skin: 'warm', hair: 'short', hairColor: 'ink', facialHair: 'none', build: 'adult', outfit: 'coat', coat: 'natural', scarf: 'gold', hat: 'santa', accessory: 'blush', carry: 'lantern' },
+    wish: 'walk_together',
+    completedAt: '2026-12-14T22:10:00Z',
+  },
+  {
+    id: 'seed-18',
+    name: 'Snowman',
+    avatar: { species: 'snowman', skin: 'warm', hair: 'short', hairColor: 'ink', facialHair: 'none', build: 'adult', outfit: 'coat', coat: 'natural', scarf: 'red', hat: 'santa', accessory: 'blush', carry: 'mandarin' },
+    wish: 'safe_home',
+    completedAt: '2026-12-14T22:25:00Z',
+  },
   {
     id: 'seed-1',
     name: 'Mochi',
@@ -157,18 +188,43 @@ const SEED_WALKERS = [
     wish: 'cold_night',
     completedAt: '2026-12-14T06:00:00Z',
   },
+  {
+    id: 'seed-19',
+    name: 'Buddy',
+    avatar: { species: 'dog', skin: 'warm', hair: 'short', hairColor: 'ink', facialHair: 'none', build: 'adult', outfit: 'coat', coat: 'natural', scarf: 'sky', hat: 'beanie', accessory: 'none', carry: 'boba' },
+    wish: 'warm_noodles',
+    completedAt: '2026-12-14T08:15:00Z',
+  },
+  {
+    id: 'seed-20',
+    name: 'Tin',
+    avatar: { species: 'tinbot', skin: 'warm', hair: 'short', hairColor: 'ink', facialHair: 'none', build: 'adult', outfit: 'coat', coat: 'natural', scarf: 'cream', hat: 'none', accessory: 'headphones', carry: 'chrysanthemum' },
+    wish: 'safe_home',
+    completedAt: '2026-12-14T09:30:00Z',
+  },
 ];
 
 export function sanitizeName(raw) {
   if (typeof raw !== 'string') return 'Neighbor';
   const cleaned = raw
-    .replace(/[\u0000-\u001f\u007f<>`"'\\]/g, '')
+    .normalize('NFKC')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\ufeff<>`"'\\@]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return 'Neighbor';
   const chars = Array.from(cleaned).slice(0, 14).join('');
+  // Normalize leetspeak & strip separators so simple obfuscation doesn't bypass the filter.
+  const folded = chars
+    .toLowerCase()
+    .replace(/0/g, 'o')
+    .replace(/[1!|]/g, 'i')
+    .replace(/3/g, 'e')
+    .replace(/4/g, 'a')
+    .replace(/[5$]/g, 's')
+    .replace(/7/g, 't')
+    .replace(/[\s._\-*]+/g, '');
   const lower = chars.toLowerCase();
-  if (BLOCKED_WORDS.some((w) => lower.includes(w))) return 'Neighbor';
+  if (BLOCKED_WORDS.some((w) => lower.includes(w) || folded.includes(w))) return 'Neighbor';
   return chars;
 }
 
@@ -244,7 +300,7 @@ export class LedgerStore {
   recordWalk(profile) {
     const entry = {
       id: `w_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      name: sanitizeName(profile.name),
+      name: PERSIST_CUSTOM_NAMES ? sanitizeName(profile.name) : 'Neighbor',
       avatar: sanitizeAvatar(profile.avatar),
       wish: sanitizeWish(profile.wish),
       completedAt: new Date().toISOString(),

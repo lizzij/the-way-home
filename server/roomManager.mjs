@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import { sanitizeAvatar, sanitizeName, sanitizeWish } from './ledgerStore.mjs';
 
 const MAX_PLAYERS_PER_ROOM = 8;
+const MAX_ROOMS = Number.parseInt(process.env.MAX_ROOMS || '60', 10);
 const TICK_HZ = 20;
 const TICK_DT = 1 / TICK_HZ;
 const VALID_EMOTES = new Set(['nod', 'wave', 'cold', 'safe']);
@@ -27,11 +28,13 @@ function dist(ax, ay, bx, by) {
 }
 
 function dirFromDelta(dx, dy, fallback = 'SE') {
-  if (Math.hypot(dx, dy) < 0.25) return fallback;
-  if (dx >= 0 && dy >= 0) return 'SE';
-  if (dx < 0 && dy >= 0) return 'SW';
-  if (dx >= 0 && dy < 0) return 'NE';
-  return 'NW';
+  const len = Math.hypot(dx, dy);
+  if (len < 0.05) return fallback;
+  const dead = len * 0.06;
+  const east = Math.abs(dx) < dead ? fallback === 'SE' || fallback === 'NE' : dx > 0;
+  const south = Math.abs(dy) < dead ? fallback === 'SE' || fallback === 'SW' : dy > 0;
+  if (south) return east ? 'SE' : 'SW';
+  return east ? 'NE' : 'NW';
 }
 
 function makeRoomCode(existing) {
@@ -45,47 +48,47 @@ function makeRoomCode(existing) {
   return `R${Math.floor(100 + Math.random() * 899)}`;
 }
 
-// Per-scene spawn coordinates for live players (offset nicely around Jacky's starting lane)
+// Per-scene spawn coordinates for live players (cleanly staggered along each 2:1 isometric diagonal)
 const SCENE_PLAYER_SPAWNS = {
   subway_platform: [
-    { x: 184, y: 248, dir: 'SE' },
-    { x: 162, y: 264, dir: 'SE' },
-    { x: 206, y: 266, dir: 'SE' },
-    { x: 146, y: 244, dir: 'SE' },
-    { x: 222, y: 242, dir: 'SE' },
-    { x: 176, y: 280, dir: 'SE' },
-    { x: 132, y: 262, dir: 'SE' },
-    { x: 196, y: 282, dir: 'SE' },
+    { x: 198, y: 312, dir: 'NE' },
+    { x: 206, y: 274, dir: 'NE' },
+    { x: 190, y: 344, dir: 'NE' },
+    { x: 246, y: 262, dir: 'NE' },
+    { x: 252, y: 298, dir: 'NE' },
+    { x: 232, y: 330, dir: 'NE' },
+    { x: 288, y: 278, dir: 'NE' },
+    { x: 274, y: 316, dir: 'NE' },
   ],
   street: [
-    { x: 64, y: 164, dir: 'SE' },
-    { x: 48, y: 158, dir: 'SE' },
-    { x: 84, y: 186, dir: 'SE' },
-    { x: 38, y: 152, dir: 'SE' },
-    { x: 56, y: 176, dir: 'SE' },
-    { x: 74, y: 192, dir: 'SE' },
-    { x: 42, y: 170, dir: 'SE' },
-    { x: 96, y: 194, dir: 'SE' },
+    { x: 62, y: 184, dir: 'SE' },
+    { x: 196, y: 208, dir: 'SE' },
+    { x: 190, y: 230, dir: 'SE' },
+    { x: 156, y: 194, dir: 'SE' },
+    { x: 148, y: 216, dir: 'SE' },
+    { x: 28, y: 172, dir: 'SE' },
+    { x: 228, y: 244, dir: 'SE' },
+    { x: 236, y: 224, dir: 'SE' },
   ],
   last_block: [
-    { x: 92, y: 184, dir: 'SE' },
-    { x: 72, y: 174, dir: 'SE' },
-    { x: 108, y: 188, dir: 'SE' },
-    { x: 58, y: 170, dir: 'SE' },
-    { x: 118, y: 182, dir: 'SE' },
-    { x: 82, y: 170, dir: 'SE' },
-    { x: 46, y: 164, dir: 'SE' },
-    { x: 100, y: 176, dir: 'SE' },
+    { x: 74, y: 184, dir: 'SE' },
+    { x: 156, y: 210, dir: 'SE' },
+    { x: 40, y: 172, dir: 'SE' },
+    { x: 78, y: 164, dir: 'SE' },
+    { x: 198, y: 228, dir: 'SE' },
+    { x: 14, y: 158, dir: 'SE' },
+    { x: 44, y: 152, dir: 'SE' },
+    { x: 236, y: 242, dir: 'SE' },
   ],
   building: [
-    { x: 222, y: 318, dir: 'NE' },
-    { x: 186, y: 326, dir: 'NE' },
-    { x: 256, y: 312, dir: 'NW' },
-    { x: 158, y: 334, dir: 'NE' },
-    { x: 206, y: 336, dir: 'NE' },
-    { x: 242, y: 328, dir: 'NW' },
-    { x: 140, y: 326, dir: 'NE' },
-    { x: 274, y: 320, dir: 'NW' },
+    { x: 196, y: 322, dir: 'NE' },
+    { x: 154, y: 298, dir: 'NE' },
+    { x: 108, y: 282, dir: 'NE' },
+    { x: 142, y: 336, dir: 'NE' },
+    { x: 244, y: 340, dir: 'NW' },
+    { x: 82, y: 314, dir: 'NE' },
+    { x: 54, y: 262, dir: 'NE' },
+    { x: 44, y: 294, dir: 'NE' },
   ],
   apartment: [
     { x: 211, y: 231, dir: 'SE' },
@@ -108,9 +111,9 @@ class WalkRoom {
     this.emptyTimer = 0;
 
     this.jacky = {
-      x: 214,
-      y: 230,
-      dir: 'SE',
+      x: 162,
+      y: 294,
+      dir: 'NE',
       moving: false,
       nodTimer: 0,
       tension: 1.0,
@@ -189,6 +192,9 @@ class WalkRoom {
       holdingDoor: false,
       emote: null,
       emoteUntil: 0,
+      lastEmoteAt: 0,
+      lastInteractAt: 0,
+      lastRestartAt: 0,
       joinedAt: Date.now(),
     };
 
@@ -249,6 +255,8 @@ class WalkRoom {
 
     if (msg.type === 'emote') {
       if (!VALID_EMOTES.has(msg.emote)) return;
+      if (this.time - p.lastEmoteAt < 0.7) return;
+      p.lastEmoteAt = this.time;
       p.emote = msg.emote;
       p.emoteUntil = this.time + 2.8;
       if (dist(p.x, p.y, this.jacky.x, this.jacky.y) < 110) {
@@ -289,13 +297,17 @@ class WalkRoom {
     }
 
     if (msg.type === 'interact') {
+      if (this.time - p.lastInteractAt < 0.3) return;
+      p.lastInteractAt = this.time;
       this.handleInteract(p, String(msg.action || ''));
       return;
     }
 
     if (msg.type === 'restart') {
+      if (this.time - p.lastRestartAt < 3.0) return;
       // Allow restarting a fresh walk together once dinner is reached (or anytime if solo)
       if (this.scene === 'apartment' || this.players.size <= 1) {
+        p.lastRestartAt = this.time;
         this.walkRecorded = false;
         this.jacky.coatSnow = 0;
         this.jacky.tension = 1.0;
@@ -403,18 +415,18 @@ class WalkRoom {
     }
 
     if (next === 'subway_platform') {
-      this.jacky.x = 214;
-      this.jacky.y = 230;
-      this.jacky.dir = 'SE';
+      this.jacky.x = 162;
+      this.jacky.y = 294;
+      this.jacky.dir = 'NE';
       this.jacky.moving = false;
       this.jacky.stage = 'start';
       this.world.mandarinRolled = false;
       this.world.mandarinReturned = false;
-      this.world.mandarinPos = { x: 266, y: 248 };
+      this.world.mandarinPos = { x: 318, y: 256 };
       this.world.subwayMadeRoom = false;
     } else if (next === 'street') {
-      this.jacky.x = 92;
-      this.jacky.y = 176;
+      this.jacky.x = 104;
+      this.jacky.y = 198;
       this.jacky.dir = 'SE';
       this.jacky.moving = false;
       this.jacky.stage = 'walk_curb';
@@ -422,16 +434,16 @@ class WalkRoom {
       this.world.crosswalkForceWalkAt = 999;
       this.world.signal = 'wait';
     } else if (next === 'last_block') {
-      this.jacky.x = 122;
-      this.jacky.y = 192;
+      this.jacky.x = 114;
+      this.jacky.y = 196;
       this.jacky.dir = 'SE';
       this.jacky.moving = false;
       this.jacky.stage = 'walk_block';
       this.world.hatReturned = false;
       this.world.blockLaneOpened = false;
     } else if (next === 'building') {
-      this.jacky.x = 232;
-      this.jacky.y = 328;
+      this.jacky.x = 234;
+      this.jacky.y = 326;
       this.jacky.dir = 'NE';
       this.jacky.moving = false;
       this.jacky.stage = 'climb_stoop';
@@ -558,15 +570,16 @@ class WalkRoom {
         this.jacky.stage = 'walk_to_mandarin';
       }
     } else if (this.jacky.stage === 'walk_to_mandarin') {
-      if (this.moveJackyToward(296, 250, 42 * pace, dt)) {
+      // Walk naturally UP-RIGHT (NE) along the mirrored platform tiles
+      if (this.moveJackyToward(266, 270, 42 * pace, dt)) {
         w.mandarinRolled = true;
-        w.mandarinPos = { x: 344, y: 278 };
+        w.mandarinPos = { x: 318, y: 256 };
         this.jacky.stage = 'mandarin_pause';
         this.stageStartedAt = this.sceneTime;
       }
     } else if (this.jacky.stage === 'mandarin_pause') {
       this.jacky.moving = false;
-      this.jacky.dir = 'SE';
+      this.jacky.dir = 'NE';
       const waited = this.sceneTime - (this.stageStartedAt || 0);
       // Give live companions up to 7.5s to scoop up the rolled mandarin for him; otherwise he picks it up himself!
       if (w.mandarinReturned || waited >= 7.5) {
@@ -577,13 +590,16 @@ class WalkRoom {
         this.stageStartedAt = this.sceneTime;
       }
     } else if (this.jacky.stage === 'walk_bottleneck') {
-      // Route slightly wide around suitcase (or straight if a player made room!)
-      const midY = w.subwayMadeRoom ? 250 : 272;
-      if (this.moveJackyToward(416, midY, 44 * pace, dt)) {
+      // Walk NE straight toward upper stair lane if room was made, else skirt smoothly below the traveler
+      const tx = w.subwayMadeRoom ? 378 : 436;
+      const ty = w.subwayMadeRoom ? 224 : 268;
+      if (this.moveJackyToward(tx, ty, 44 * pace, dt)) {
         this.jacky.stage = 'walk_stairs';
       }
     } else if (this.jacky.stage === 'walk_stairs') {
-      if (this.moveJackyToward(488, 224, 46 * pace, dt)) {
+      const sx = w.subwayMadeRoom ? 456 : 520;
+      const sy = w.subwayMadeRoom ? 214 : 244;
+      if (this.moveJackyToward(sx, sy, 46 * pace, dt)) {
         this.enterScene('street', true);
       }
     }
@@ -591,9 +607,9 @@ class WalkRoom {
 
   tickStreet(dt, pace) {
     const w = this.world;
-    // Natural signal cycle (WAIT 12.0s / WALK 7.5s), or early WALK if a player pressed the crosswalk button!
-    const cycle = this.sceneTime % 19.5;
-    const isWalk = this.sceneTime >= w.crosswalkForceWalkAt || cycle >= 12.0;
+    // Natural signal cycle (WAIT 10.5s / WALK 8.5s), or early WALK if a player pressed the crosswalk button!
+    const cycle = this.sceneTime % 19.0;
+    const isWalk = this.sceneTime >= w.crosswalkForceWalkAt || cycle >= 10.5;
     w.signal = isWalk ? 'walk' : 'wait';
 
     // Accumulate light snow on coat shoulders unless sheltered by a companion's umbrella!
@@ -602,11 +618,11 @@ class WalkRoom {
     }
 
     if (this.jacky.stage === 'walk_curb') {
-      if (this.moveJackyToward(264, 236, 40 * pace, dt)) {
+      if (this.moveJackyToward(264, 238, 40 * pace, dt)) {
         this.jacky.stage = 'walk_to_corner';
       }
     } else if (this.jacky.stage === 'walk_to_corner') {
-      if (this.moveJackyToward(366, 266, 42 * pace, dt)) {
+      if (this.moveJackyToward(358, 260, 42 * pace, dt)) {
         this.jacky.stage = 'wait_crosswalk';
       }
     } else if (this.jacky.stage === 'wait_crosswalk') {
@@ -629,7 +645,7 @@ class WalkRoom {
     }
 
     if (this.jacky.stage === 'walk_block') {
-      if (this.moveJackyToward(232, 236, 40 * pace, dt)) {
+      if (this.moveJackyToward(234, 240, 40 * pace, dt)) {
         this.jacky.stage = 'santacon_pause';
         this.stageStartedAt = this.sceneTime;
       }
@@ -642,11 +658,11 @@ class WalkRoom {
         this.jacky.stage = 'walk_past_tree';
       }
     } else if (this.jacky.stage === 'walk_past_tree') {
-      if (this.moveJackyToward(432, 314, 42 * pace, dt)) {
+      if (this.moveJackyToward(434, 314, 42 * pace, dt)) {
         this.jacky.stage = 'walk_to_stoop';
       }
     } else if (this.jacky.stage === 'walk_to_stoop') {
-      if (this.moveJackyToward(506, 312, 42 * Math.max(0.75, pace), dt)) {
+      if (this.moveJackyToward(504, 314, 42 * Math.max(0.75, pace), dt)) {
         this.enterScene('building', true);
       }
     }
@@ -779,11 +795,11 @@ export class RoomManager {
     const code = this.normalizeRoomCode(requestedCode);
     if (code) {
       let room = this.rooms.get(code);
-      if (!room) {
+      if (!room && this.rooms.size < MAX_ROOMS) {
         room = new WalkRoom(code, this.ledger, (c) => this.rooms.delete(c));
         this.rooms.set(code, room);
       }
-      if (room.players.size < MAX_PLAYERS_PER_ROOM) return room;
+      if (room && room.players.size < MAX_PLAYERS_PER_ROOM) return room;
     }
 
     // Auto-join an active room that is still in the earlier scenes and has space
@@ -793,6 +809,13 @@ export class RoomManager {
       }
     }
 
+    if (this.rooms.size >= MAX_ROOMS) {
+      for (const room of this.rooms.values()) {
+        if (room.players.size < MAX_PLAYERS_PER_ROOM) return room;
+      }
+      return null;
+    }
+
     const freshCode = makeRoomCode(this.rooms);
     const room = new WalkRoom(freshCode, this.ledger, (c) => this.rooms.delete(c));
     this.rooms.set(freshCode, room);
@@ -800,13 +823,21 @@ export class RoomManager {
   }
 
   handleConnection(client) {
+    let lastJoinAt = 0;
     client.on('message', (msg) => {
       if (msg.type === 'join') {
+        const now = Date.now();
+        if (now - lastJoinAt < 1500) return;
+        lastJoinAt = now;
         // Leave old room if switching
         const prev = this.clientRoom.get(client.id);
         if (prev) prev.removePlayer(client.id);
 
         const room = this.findOrCreateRoom(msg.roomCode);
+        if (!room) {
+          client.close(1013);
+          return;
+        }
         this.clientRoom.set(client.id, room);
         room.addPlayer(client, msg.profile);
         return;
