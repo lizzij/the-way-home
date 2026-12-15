@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>The Way Home / 回家的路</title>
+    <meta name="description" content="An imagined homecoming, dedicated to Jacky Liang. 一段想象中的回家之路，谨以此献给 Jacky Liang。" />
+    <meta name="theme-color" content="#0b101c" />
+    <meta name="color-scheme" content="dark" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="The Way Home / 回家的路" />
+    <meta property="og:description" content="An imagined homecoming, dedicated to Jacky Liang." />
+    <meta property="og:image" content="./og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Pixel art: a warm apartment cut away from a snowy Brooklyn walk-up at night, where a family sits at dinner over steaming bowls of noodles." />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="zh_CN" />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="preload" href="./fonts/noto-serif-sc-400.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./fonts/noto-serif-sc-600.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./assets/pixel/prop_bowl.png" as="image" />
+
+    <!-- Critical first paint: page colour, display face, and the loading state, before any script or stylesheet. -->
+    <style>
+      @font-face {
+        font-family: 'TWH Serif';
+        src: url('./fonts/noto-serif-sc-400.woff2') format('woff2');
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'TWH Serif';
+        src: url('./fonts/noto-serif-sc-600.woff2') format('woff2');
+        font-weight: 600;
+        font-style: normal;
+        font-display: swap;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #0b101c;
+        color: #f4ebd8;
+      }
+      /* Nothing typeset is shown until main.ts has localized it and the art has loaded. */
+      html:not(.ui-ready) .title-card,
+      html:not(.ui-ready) .hud {
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
+      html:not(.ui-ready) .game-canvas {
+        opacity: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="hud" id="hud" aria-label="Game controls" hidden>
+        <div class="hud-left">
+          <div class="journey-emblem" id="journey-emblem" role="status" aria-live="polite" title="">
+            <img class="hud-bowl" src="./assets/pixel/prop_bowl.png" width="24" height="20" alt="" aria-hidden="true" decoding="async" />
+            <div class="journey-dots" id="journey-dots" aria-hidden="true">
+              <span class="dot" data-step="0"></span>
+              <span class="dot" data-step="1"></span>
+              <span class="dot" data-step="2"></span>
+              <span class="dot" data-step="3"></span>
+              <span class="dot" data-step="4"></span>
+            </div>
+          </div>
+          <button type="button" id="room-badge" class="room-badge" hidden aria-label="Copy room invite link">
+            <span class="room-dot" aria-hidden="true"></span>
+            <span id="room-badge-code" class="room-code">----</span>
+            <span class="room-sep" aria-hidden="true"></span>
+            <svg class="room-icon" viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+              <circle cx="8" cy="5" r="3"></circle>
+              <path d="M2.5 14a5.5 5.5 0 0 1 11 0Z"></path>
+            </svg>
+            <span id="room-badge-count">1</span>
+            <svg id="room-badge-check" class="room-check" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" hidden aria-hidden="true">
+              <polyline points="3 8.5 6.5 12 13 4.5"></polyline>
+            </svg>
+          </button>
+        </div>
+
+        <div class="hud-right">
+          <button type="button" id="btn-snapshot" class="hud-btn" aria-label="Save scene photo" title="Save photo (P)">
+            <span class="icon-snap-cam" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 8.5a2 2 0 0 1 2-2h2.2l1.4-2h4.8l1.4 2H18a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8.5Z"></path>
+                <circle cx="12" cy="13.2" r="3.4"></circle>
+              </svg>
+            </span>
+            <span class="icon-snap-done" aria-hidden="true" hidden>
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="5 12.5 10 17.5 19 7.5"></polyline>
+              </svg>
+            </span>
+          </button>
+          <button type="button" id="btn-captions" class="hud-btn" aria-pressed="true" aria-label="Captions on">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2.5" y="5" width="19" height="14" rx="2.5"></rect>
+              <path d="M10.2 10.2a2.2 2.2 0 1 0 0 3.6"></path>
+              <path d="M16.7 10.2a2.2 2.2 0 1 0 0 3.6"></path>
+              <line class="icon-slash" x1="4" y1="20.5" x2="20" y2="3.5"></line>
+            </svg>
+          </button>
+          <button type="button" id="btn-sound" class="hud-btn" aria-pressed="false" aria-label="Mute sound">
+            <span class="icon-sound-on" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+            </span>
+            <span class="icon-sound-off" aria-hidden="true" hidden>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <line x1="22" y1="9" x2="16" y2="15"></line>
+                <line x1="16" y1="9" x2="22" y2="15"></line>
+              </svg>
+            </span>
+          </button>
+          <button type="button" id="btn-pause" class="hud-btn" aria-label="Pause" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="9" y1="6" x2="9" y2="18"></line>
+              <line x1="15" y1="6" x2="15" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="stage-wrap" id="stage-wrap">
+        <div class="stage-frame" id="stage-frame">
+          <canvas id="game-canvas" class="game-canvas" aria-label="The Way Home interactive scene"></canvas>
+
+          <!-- Scene-entry veil: covers the cut from the title backdrop into the first scene, then lifts. -->
+          <div id="stage-veil" class="stage-veil" aria-hidden="true"></div>
+
+          <!-- Nearby context action (press-and-hold or tap-to-toggle) -->
+          <button type="button" id="action-pill" class="action-pill" hidden>
+            <span class="action-key" id="action-key" aria-hidden="true">E</span>
+            <span class="action-icon" id="action-icon" aria-hidden="true"></span>
+            <span class="action-verb" id="action-verb"></span>
+          </button>
+
+          <!-- Purely visual companion gesture bar (multiplayer walk mode, hidden at dinner) -->
+          <div id="emote-bar" class="emote-bar" role="toolbar" aria-label="Companion gestures" hidden>
+            <button type="button" class="emote-btn" data-emote="nod" aria-label="Warmth" title="1">
+              <span class="emote-key" aria-hidden="true">1</span>
+              <svg viewBox="0 0 20 20" width="17" height="17" fill="currentColor" aria-hidden="true">
+                <path d="M10 17.2 8.7 16C4.2 12 1.5 9.5 1.5 6.4 1.5 4 3.4 2.2 5.8 2.2c1.4 0 2.7.7 3.5 1.8.8-1.1 2.1-1.8 3.5-1.8 2.4 0 4.3 1.8 4.3 4.2 0 3.1-2.7 5.6-7.2 9.6L10 17.2z" fill="#ee7a72"></path>
+              </svg>
+            </button>
+            <button type="button" class="emote-btn" data-emote="wave" aria-label="Sparkle wave" title="2">
+              <span class="emote-key" aria-hidden="true">2</span>
+              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true">
+                <path d="M10 2.2 11.7 7.6 17.2 9.3 11.7 11 10 16.5 8.3 11 2.8 9.3 8.3 7.6Z" fill="#f7d27a"></path>
+                <circle cx="15.4" cy="4.2" r="1.2" fill="#fff2cc"></circle>
+              </svg>
+            </button>
+            <button type="button" class="emote-btn" data-emote="cold" aria-label="Warm bowl" title="3">
+              <span class="emote-key" aria-hidden="true">3</span>
+              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                <path d="M3.5 10.5h13a6.5 6.5 0 0 1-13 0Z" fill="#f4ebd8" stroke="#f4ebd8"></path>
+                <path d="M7.2 7.5c0-1.2.8-1.6.8-2.8M10 7.2c0-1.2.8-1.8.8-3M12.8 7.5c0-1.2.8-1.6.8-2.8" stroke="#f6c978"></path>
+              </svg>
+            </button>
+            <button type="button" class="emote-btn" data-emote="safe" aria-label="Lantern" title="4">
+              <span class="emote-key" aria-hidden="true">4</span>
+              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true">
+                <rect x="6" y="5" width="8" height="9" rx="3.5" fill="#e8623d" stroke="#f5cb78" stroke-width="1.4"></rect>
+                <rect x="8.2" y="7" width="3.6" height="5" rx="1.5" fill="#ffe498"></rect>
+                <path d="M8 4h4M8 15h4M10 2.2V4M10 15v2.6" stroke="#f5cb78" stroke-width="1.4" stroke-linecap="round"></path>
+              </svg>
+            </button>
+            <button type="button" id="btn-umbrella" class="emote-btn emote-umbrella" aria-pressed="true" aria-label="Umbrella" title="U" hidden>
+              <span class="emote-key" aria-hidden="true">U</span>
+              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 10.5a7 7 0 0 1 14 0Z" fill="rgba(243,189,105,0.3)"></path>
+                <path d="M10 3.5v11.5a2 2 0 0 0 4 0"></path>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Opening family message (brief; also stored in the Pause menu) -->
+          <div id="family-message" class="family-message" role="status" aria-live="polite" hidden>
+            <div class="notif-head">
+              <img class="notif-icon" src="./assets/pixel/prop_bowl.png" width="24" height="20" alt="" aria-hidden="true" decoding="async" />
+              <span class="family-message-from" id="family-message-from">Family</span>
+            </div>
+            <p class="family-message-text" id="family-message-text" lang="zh-Hans"></p>
+            <p class="family-message-trans" id="family-message-trans" lang="en"></p>
+          </div>
+
+          <!-- Dialogue plaque: double gold border, stepped corner brackets, optical CJK centering -->
+          <div id="subtitle-bar" class="subtitle-bar" role="status" aria-live="polite" hidden>
+            <div class="subtitle-card" id="subtitle-card">
+              <span class="subtitle-corner subtitle-corner-tl" aria-hidden="true"></span>
+              <span class="subtitle-corner subtitle-corner-tr" aria-hidden="true"></span>
+              <span class="subtitle-corner subtitle-corner-bl" aria-hidden="true"></span>
+              <span class="subtitle-corner subtitle-corner-br" aria-hidden="true"></span>
+              <span class="subtitle-speaker" id="subtitle-speaker"></span>
+              <p class="subtitle-text" id="subtitle-text" lang="zh-Hans"></p>
+              <p class="subtitle-translation" id="subtitle-translation" lang="en" hidden></p>
+            </div>
+          </div>
+
+          <!-- Gentle, only-when-needed hint -->
+          <div id="hint-bar" class="hint-bar" role="status" aria-live="polite" hidden>
+            <p class="hint-pill" id="hint-text"></p>
+          </div>
+
+          <!-- Quiet captions (cat, neighbor nod) -->
+          <div id="discovery-bar" class="discovery-bar" role="status" aria-live="polite" hidden>
+            <p class="discovery-pill" id="discovery-text"></p>
+          </div>
+
+          <!-- End of the walk: the dinner keeps going behind a quiet dedication. -->
+          <footer id="dedication-footer" class="dedication-footer" aria-live="polite" hidden>
+            <div class="dedication-content">
+              <div class="ledger-strip" id="ledger-footer" hidden></div>
+              <p class="dedication-line1" id="dedication-line1">An imagined homecoming, dedicated to Jacky Liang.</p>
+              <p class="dedication-line2" id="dedication-line2">May everyone make it home safely.</p>
+            </div>
+            <div class="dedication-actions">
+              <button type="button" id="btn-dedication-snap" class="replay-btn" hidden>Save photo</button>
+              <button type="button" id="btn-copy-invite" class="replay-btn" hidden>Invite</button>
+              <button type="button" id="btn-replay" class="replay-btn" hidden>Replay</button>
+            </div>
+          </footer>
+
+          <!-- Title -->
+          <section id="title-screen" class="overlay-screen title-screen" aria-labelledby="game-title">
+            <div class="title-loader" id="title-loader" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <span class="px-bowl loader-bowl" aria-hidden="true"><svg class="px-steam-svg" viewBox="0 0 24 7" shape-rendering="crispEdges" aria-hidden="true"><g class="px-steam steam-1" fill="#f6d9a4"><rect x="7" y="6" width="1" height="1"/><rect x="6" y="5" width="1" height="1"/><rect x="7" y="4" width="1" height="1"/><rect x="6" y="3" width="1" height="1"/></g><g class="px-steam steam-2" fill="#f6d9a4"><rect x="12" y="5" width="1" height="1"/><rect x="11" y="4" width="1" height="1"/><rect x="12" y="3" width="1" height="1"/><rect x="11" y="2" width="1" height="1"/><rect x="12" y="1" width="1" height="1"/></g><g class="px-steam steam-3" fill="#f6d9a4"><rect x="17" y="6" width="1" height="1"/><rect x="16" y="5" width="1" height="1"/><rect x="17" y="4" width="1" height="1"/><rect x="16" y="3" width="1" height="1"/></g></svg><img class="px-bowl-img" src="./assets/pixel/prop_bowl.png" width="24" height="20" alt="" decoding="async" /></span>
+              <span class="loader-track" aria-hidden="true"><span class="loader-fill" id="loader-fill"></span></span>
+            </div>
+
+            <div class="title-card">
+              <span class="px-bowl title-bowl" aria-hidden="true"><svg class="px-steam-svg" viewBox="0 0 24 7" shape-rendering="crispEdges" aria-hidden="true"><g class="px-steam steam-1" fill="#f6d9a4"><rect x="7" y="6" width="1" height="1"/><rect x="6" y="5" width="1" height="1"/><rect x="7" y="4" width="1" height="1"/><rect x="6" y="3" width="1" height="1"/></g><g class="px-steam steam-2" fill="#f6d9a4"><rect x="12" y="5" width="1" height="1"/><rect x="11" y="4" width="1" height="1"/><rect x="12" y="3" width="1" height="1"/><rect x="11" y="2" width="1" height="1"/><rect x="12" y="1" width="1" height="1"/></g><g class="px-steam steam-3" fill="#f6d9a4"><rect x="17" y="6" width="1" height="1"/><rect x="16" y="5" width="1" height="1"/><rect x="17" y="4" width="1" height="1"/><rect x="16" y="3" width="1" height="1"/></g></svg><img class="px-bowl-img" src="./assets/pixel/prop_bowl.png" width="24" height="20" alt="" decoding="async" /></span>
+              <h1 id="game-title" class="lockup">
+                <span class="lockup-zh" lang="zh-Hans">回家的路</span>
+                <span class="lockup-en" lang="en">The Way Home</span>
+              </h1>
+              <p id="title-framing" class="title-framing">An imagined homecoming, dedicated to Jacky&nbsp;Liang.</p>
+              <div id="title-ledger-count" class="title-ledger-pill" role="note" title="Neighbors who walked together" hidden>
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                  <circle cx="5.5" cy="5.2" r="2.3"></circle>
+                  <path d="M1.4 13a4.2 4.2 0 0 1 8.2 0Z"></path>
+                  <circle cx="11.2" cy="6.2" r="1.8" opacity="0.78"></circle>
+                  <path d="M8.5 13a3.3 3.3 0 0 1 6.1 0Z" opacity="0.78"></path>
+                </svg>
+                <span id="title-ledger-num">12</span>
+              </div>
+              <div class="title-actions">
+                <button type="button" id="btn-start" class="primary-btn" disabled>Walk</button>
+              </div>
+              <div class="title-meta">
+                <div class="title-lang" role="group" aria-label="Language">
+                  <button type="button" id="title-lang-en" class="lang-chip active" aria-pressed="true" lang="en">EN</button>
+                  <button type="button" id="title-lang-zh" class="lang-chip" aria-pressed="false" lang="zh-Hans">简体中文</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Visual Character & Animal Wardrobe Studio -->
+          <section id="register-screen" class="overlay-screen register-screen" role="dialog" aria-modal="true" aria-labelledby="register-title" hidden>
+            <form id="register-form" class="register-card panel" novalidate>
+              <h2 id="register-title" class="sr-only">Choose Companion</h2>
+
+              <div class="register-body">
+                <div class="register-preview-col">
+                  <div class="reg-preview-frame">
+                    <button type="button" id="btn-reg-random" class="reg-random-btn" aria-label="Randomize look" title="Randomize">
+                      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="3" width="14" height="14" rx="3"></rect>
+                        <circle cx="7" cy="7" r="1" fill="currentColor"></circle>
+                        <circle cx="13" cy="7" r="1" fill="currentColor"></circle>
+                        <circle cx="10" cy="10" r="1" fill="currentColor"></circle>
+                        <circle cx="7" cy="13" r="1" fill="currentColor"></circle>
+                        <circle cx="13" cy="13" r="1" fill="currentColor"></circle>
+                      </svg>
+                    </button>
+                    <canvas id="reg-preview" class="reg-preview-canvas" width="224" height="256" aria-label="Avatar preview"></canvas>
+                    <div id="reg-preview-name" class="reg-preview-name">Neighbor</div>
+                  </div>
+
+                  <div class="reg-inputs-stack">
+                    <div class="reg-input-wrap">
+                      <svg class="reg-input-ico" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+                        <circle cx="8" cy="5.2" r="2.8"></circle>
+                        <path d="M2.6 14a5.4 5.4 0 0 1 10.8 0Z"></path>
+                      </svg>
+                      <input type="text" id="reg-name" class="reg-input" maxlength="14" autocomplete="off" spellcheck="false" aria-label="Name" placeholder="Name" />
+                    </div>
+                    <div class="reg-input-wrap">
+                      <svg class="reg-input-ico" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                        <line x1="6" y1="2.5" x2="4.8" y2="13.5"></line>
+                        <line x1="11.2" y1="2.5" x2="10" y2="13.5"></line>
+                        <line x1="2.5" y1="6" x2="13.5" y2="6"></line>
+                        <line x1="2.2" y1="10.2" x2="13.2" y2="10.2"></line>
+                      </svg>
+                      <input type="text" id="reg-room" class="reg-input reg-input-room" maxlength="6" autocomplete="off" spellcheck="false" aria-label="Room code" placeholder="Room #" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="register-controls-col">
+                  <div class="studio-tabs" role="tablist" aria-label="Character type">
+                    <button type="button" class="studio-tab" id="studio-tab-human" role="tab" aria-selected="true" aria-controls="studio-panel-human" aria-label="Human" title="Human"><svg class="studio-tab-ico" viewBox="0 0 12 12" width="24" height="24" shape-rendering="crispEdges" aria-hidden="true"><rect x="4" y="0" width="4" height="1" fill="#2a2018"/><rect x="3" y="1" width="6" height="1" fill="#2a2018"/><rect x="3" y="2" width="6" height="3" fill="#e6b48a"/><rect x="3" y="2" width="1" height="2" fill="#2a2018"/><rect x="8" y="2" width="1" height="2" fill="#2a2018"/><rect x="4" y="3" width="1" height="1" fill="#161a24"/><rect x="7" y="3" width="1" height="1" fill="#161a24"/><rect x="4" y="5" width="4" height="1" fill="#e0ae4a"/><rect x="2" y="6" width="8" height="4" fill="#3a5278"/><rect x="3" y="6" width="6" height="1" fill="#4f6a96"/><rect x="1" y="7" width="1" height="3" fill="#3a5278"/><rect x="10" y="7" width="1" height="3" fill="#3a5278"/><rect x="3" y="10" width="2" height="2" fill="#20242e"/><rect x="7" y="10" width="2" height="2" fill="#20242e"/></svg></button>
+                    <button type="button" class="studio-tab" id="studio-tab-animal" role="tab" aria-selected="false" aria-controls="studio-panel-animal" aria-label="Animal" title="Animal" tabindex="-1"><svg class="studio-tab-ico" viewBox="0 0 12 12" width="24" height="24" shape-rendering="crispEdges" aria-hidden="true"><rect x="1" y="3" width="2" height="3" fill="#eb9a52"/><rect x="3" y="1" width="2" height="3" fill="#eb9a52"/><rect x="7" y="1" width="2" height="3" fill="#eb9a52"/><rect x="9" y="3" width="2" height="3" fill="#eb9a52"/><rect x="4" y="6" width="4" height="1" fill="#eb9a52"/><rect x="3" y="7" width="6" height="3" fill="#eb9a52"/><rect x="4" y="10" width="4" height="1" fill="#eb9a52"/><rect x="4" y="7" width="2" height="1" fill="#f6c88c"/><rect x="3" y="1" width="1" height="1" fill="#f6c88c"/><rect x="7" y="1" width="1" height="1" fill="#f6c88c"/></svg></button>
+                  </div>
+
+                  <div class="studio-panels">
+                    <div class="studio-panel" id="studio-panel-human" role="tabpanel" aria-labelledby="studio-tab-human">
+                      <div class="wardrobe-row">
+                        <span class="wardrobe-ico" aria-hidden="true" title="Age & outfit"><svg viewBox="0 0 18 18" width="16" height="16" fill="currentColor"><circle cx="5" cy="5" r="1.8"></circle><path d="M3 15v-4.6c0-1.2.9-2.1 2-2.1s2 .9 2 2.1V15Z"></path><circle cx="12.5" cy="3.6" r="2.1"></circle><path d="M10 15V9.2c0-1.4 1.1-2.5 2.5-2.5S15 7.8 15 9.2V15Z"></path></svg></span>
+                        <div class="wardrobe-cell">
+                          <div class="tile-group" id="reg-build-group" role="group" aria-label="Age" title="Age">
+                            <button type="button" class="pixel-tile" data-build="child" aria-label="Child" title="Child"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-build="youth" aria-label="Youth" title="Youth"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-build="adult" aria-label="Adult" title="Adult"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-build="elder" aria-label="Elder" title="Elder"><canvas width="36" height="36"></canvas></button>
+                          </div>
+                          <span class="wardrobe-sep" aria-hidden="true"></span>
+                          <div class="tile-group" id="reg-outfit-group" role="group" aria-label="Outfit" title="Outfit">
+                            <button type="button" class="pixel-tile" data-outfit="coat" aria-label="Coat" title="Coat"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-outfit="long_coat" aria-label="Long coat" title="Long coat"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-outfit="puffer" aria-label="Puffer jacket" title="Puffer jacket"><canvas width="36" height="36"></canvas></button>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="wardrobe-row">
+                        <span class="wardrobe-ico" aria-hidden="true" title="Skin & hair color"><svg viewBox="0 0 18 18" width="16" height="16" fill="currentColor"><path d="M9 2.2c2.6 3.2 4.6 5.8 4.6 8.4a4.6 4.6 0 0 1-9.2 0c0-2.6 2-5.2 4.6-8.4Z"></path></svg></span>
+                        <div class="wardrobe-cell">
+                          <div class="swatch-group" id="reg-skin-group" role="group" aria-label="Skin tone" title="Skin tone">
+                            <button type="button" class="swatch-btn" data-skin="porcelain" aria-label="Porcelain skin" title="Porcelain skin"></button>
+                            <button type="button" class="swatch-btn" data-skin="warm" aria-label="Warm skin" title="Warm skin"></button>
+                            <button type="button" class="swatch-btn" data-skin="olive" aria-label="Olive skin" title="Olive skin"></button>
+                            <button type="button" class="swatch-btn" data-skin="golden" aria-label="Golden skin" title="Golden skin"></button>
+                            <button type="button" class="swatch-btn" data-skin="chestnut" aria-label="Chestnut skin" title="Chestnut skin"></button>
+                            <button type="button" class="swatch-btn" data-skin="deep" aria-label="Deep skin" title="Deep skin"></button>
+                          </div>
+                          <span class="wardrobe-sep" aria-hidden="true"></span>
+                          <div class="swatch-group" id="reg-haircolor-group" role="group" aria-label="Hair color" title="Hair color">
+                            <button type="button" class="swatch-btn" data-haircolor="ink" aria-label="Ink hair" title="Ink hair"></button>
+                            <button type="button" class="swatch-btn" data-haircolor="espresso" aria-label="Espresso hair" title="Espresso hair"></button>
+                            <button type="button" class="swatch-btn" data-haircolor="chestnut" aria-label="Chestnut hair" title="Chestnut hair"></button>
+                            <button type="button" class="swatch-btn" data-haircolor="auburn" aria-label="Auburn hair" title="Auburn hair"></button>
+                            <button type="button" class="swatch-btn" data-haircolor="honey" aria-label="Honey hair" title="Honey hair"></button>
+                            <button type="button" class="swatch-btn" data-haircolor="silver" aria-label="Silver hair" title="Silver hair"></button>
+                            <button type="button" class="swatch-btn" data-haircolor="rose" aria-label="Rose hair" title="Rose hair"></button>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="wardrobe-row">
+                        <span class="wardrobe-ico" aria-hidden="true" title="Hairstyle"><svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.6 12.5c0-5.4 2.4-8.6 5.4-8.6s5.4 3.2 5.4 8.6"></path><path d="M6.2 6.4c1.6 1.3 4 1.6 6.4.4M3.6 12.5 2.8 15M14.4 12.5l.8 2.5"></path></svg></span>
+                        <div class="wardrobe-cell">
+                          <div class="tile-group" id="reg-hair-group" role="group" aria-label="Hairstyle" title="Hairstyle">
+                            <button type="button" class="pixel-tile" data-hair="short" aria-label="Short hair" title="Short hair"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-hair="bob" aria-label="Bob" title="Bob"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-hair="long" aria-label="Long hair" title="Long hair"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-hair="ponytail" aria-label="Ponytail" title="Ponytail"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-hair="bun" aria-label="Bun" title="Bun"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-hair="afro" aria-label="Afro" title="Afro"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-hair="braids" aria-label="Braids" title="Braids"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-hair="curly" aria-label="Curly hair" title="Curly hair"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-hair="bald" aria-label="Bald" title="Bald"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-hair="hijab" aria-label="Hijab" title="Hijab"><canvas width="36" height="36"></canvas></button>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="wardrobe-row">
+                        <span class="wardrobe-ico" aria-hidden="true" title="Facial hair"><svg viewBox="0 0 18 18" width="16" height="16" fill="currentColor"><path d="M3.6 6.5h1.8c.2 3 1.6 4.6 3.6 4.6s3.4-1.6 3.6-4.6h1.8c0 5.2-2.4 8.8-5.4 8.8S3.6 11.7 3.6 6.5Z"></path><path d="M6.4 9.4c1-.8 1.8-1 2.6-.4.8-.6 1.6-.4 2.6.4-1.2.6-4 .6-5.2 0Z"></path></svg></span>
+                        <div class="wardrobe-cell">
+                          <div class="tile-group" id="reg-facial-group" role="group" aria-label="Facial hair" title="Facial hair">
+                            <button type="button" class="pixel-tile" data-facial="none" aria-label="Clean shaven" title="Clean shaven"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-facial="stubble" aria-label="Stubble" title="Stubble"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-facial="beard" aria-label="Beard" title="Beard"><canvas width="36" height="36"></canvas></button>
+                            <button type="button" class="pixel-tile" data-facial="mustache" aria-label="Mustache" title="Mustache"><canvas width="36" height="36"></canvas></button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="studio-panel" id="studio-panel-animal" role="tabpanel" aria-labelledby="studio-tab-animal" hidden>
+                      <div class="species-grid" id="reg-species-group" role="group" aria-label="Animal">
+                        <button type="button" class="pixel-tile species-tile" data-species="cat" aria-label="Bodega Cat" title="Bodega Cat"><canvas width="76" height="68"></canvas></button>
+                        <button type="button" class="pixel-tile species-tile" data-species="rat" aria-label="Subway Rat" title="Subway Rat"><canvas width="76" height="68"></canvas></button>
+                        <button type="button" class="pixel-tile species-tile" data-species="pigeon" aria-label="Brooklyn Pigeon" title="Brooklyn Pigeon"><canvas width="76" height="68"></canvas></button>
+                        <button type="button" class="pixel-tile species-tile" data-species="shiba" aria-label="Shiba Inu" title="Shiba Inu"><canvas width="76" height="68"></canvas></button>
+                        <button type="button" class="pixel-tile species-tile" data-species="raccoon" aria-label="Park Raccoon" title="Park Raccoon"><canvas width="76" height="68"></canvas></button>
+                        <button type="button" class="pixel-tile species-tile" data-species="fox" aria-label="Winter Fox" title="Winter Fox"><canvas width="76" height="68"></canvas></button>
+                        <button type="button" class="pixel-tile species-tile" data-species="panda" aria-label="Giant Panda" title="Giant Panda"><canvas width="76" height="68"></canvas></button>
+                        <button type="button" class="pixel-tile species-tile" data-species="redpanda" aria-label="Red Panda" title="Red Panda"><canvas width="76" height="68"></canvas></button>
+                        <button type="button" class="pixel-tile species-tile" data-species="bunny" aria-label="Snow Bunny" title="Snow Bunny"><canvas width="76" height="68"></canvas></button>
+                        <button type="button" class="pixel-tile species-tile" data-species="bear" aria-label="Cozy Bear" title="Cozy Bear"><canvas width="76" height="68"></canvas></button>
+                        <button type="button" class="pixel-tile species-tile" data-species="owl" aria-label="Snowy Owl" title="Snowy Owl"><canvas width="76" height="68"></canvas></button>
+                        <button type="button" class="pixel-tile species-tile" data-species="duck" aria-label="Mallard Duck" title="Mallard Duck"><canvas width="76" height="68"></canvas></button>
+                        <button type="button" class="pixel-tile species-tile" data-species="frog" aria-label="Winter Frog" title="Winter Frog"><canvas width="76" height="68"></canvas></button>
+                        <button type="button" class="pixel-tile species-tile" data-species="capybara" aria-label="Capybara" title="Capybara"><canvas width="76" height="68"></canvas></button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="studio-shared">
+                    <div class="wardrobe-row">
+                      <span class="wardrobe-ico" aria-hidden="true" title="Color & scarf"><svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="9" r="6.2"></circle><circle cx="7" cy="7.2" r="1" fill="currentColor"></circle><circle cx="11" cy="7.2" r="1" fill="currentColor"></circle><circle cx="7.5" cy="11.2" r="1" fill="currentColor"></circle></svg></span>
+                      <div class="wardrobe-cell">
+                        <div class="swatch-group" id="reg-coat-group" role="group" aria-label="Color" title="Color">
+                          <button type="button" class="swatch-btn swatch-natural" data-coat="natural" aria-label="Natural colors" title="Natural colors"></button>
+                          <button type="button" class="swatch-btn" data-coat="navy" aria-label="Navy" title="Navy"></button>
+                          <button type="button" class="swatch-btn" data-coat="pine" aria-label="Pine" title="Pine"></button>
+                          <button type="button" class="swatch-btn" data-coat="camel" aria-label="Camel" title="Camel"></button>
+                          <button type="button" class="swatch-btn" data-coat="ochre" aria-label="Ochre" title="Ochre"></button>
+                          <button type="button" class="swatch-btn" data-coat="burgundy" aria-label="Burgundy" title="Burgundy"></button>
+                          <button type="button" class="swatch-btn" data-coat="plum" aria-label="Plum" title="Plum"></button>
+                          <button type="button" class="swatch-btn" data-coat="charcoal" aria-label="Charcoal" title="Charcoal"></button>
+                          <button type="button" class="swatch-btn" data-coat="snow" aria-label="Snow" title="Snow"></button>
+                        </div>
+                        <span class="wardrobe-sep" aria-hidden="true"></span>
+                        <div class="swatch-group" id="reg-scarf-group" role="group" aria-label="Scarf" title="Scarf">
+                          <button type="button" class="swatch-btn swatch-none" data-scarf="none" aria-label="No scarf" title="No scarf"></button>
+                          <button type="button" class="swatch-btn" data-scarf="cream" aria-label="Cream scarf" title="Cream scarf"></button>
+                          <button type="button" class="swatch-btn" data-scarf="gold" aria-label="Gold scarf" title="Gold scarf"></button>
+                          <button type="button" class="swatch-btn" data-scarf="red" aria-label="Red scarf" title="Red scarf"></button>
+                          <button type="button" class="swatch-btn" data-scarf="sage" aria-label="Sage scarf" title="Sage scarf"></button>
+                          <button type="button" class="swatch-btn" data-scarf="sky" aria-label="Sky scarf" title="Sky scarf"></button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="wardrobe-row">
+                      <span class="wardrobe-ico" aria-hidden="true" title="Headwear"><svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 12.5h11.6M4.8 12.5a4.2 4.2 0 0 1 8.4 0"></path><circle cx="9" cy="6.2" r="1.4"></circle></svg></span>
+                      <div class="wardrobe-cell">
+                        <div class="tile-group" id="reg-hat-group" role="group" aria-label="Headwear" title="Headwear">
+                          <button type="button" class="pixel-tile" data-hat="none" aria-label="No hat" title="No hat"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-hat="beanie" aria-label="Beanie" title="Beanie"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-hat="santa" aria-label="Santa hat" title="Santa hat"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-hat="earmuffs" aria-label="Earmuffs" title="Earmuffs"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-hat="beret" aria-label="Beret" title="Beret"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-hat="ushanka" aria-label="Ushanka" title="Ushanka"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-hat="turban" aria-label="Turban" title="Turban"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-hat="kippah" aria-label="Kippah" title="Kippah"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-hat="crown" aria-label="Crown" title="Crown"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-hat="halo" aria-label="Halo" title="Halo"><canvas width="36" height="36"></canvas></button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="wardrobe-row">
+                      <span class="wardrobe-ico" aria-hidden="true" title="Accessories"><svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="5.8" cy="9.5" r="2.6"></circle><circle cx="12.2" cy="9.5" r="2.6"></circle><path d="M8.4 9.5h1.2"></path></svg></span>
+                      <div class="wardrobe-cell">
+                        <div class="tile-group" id="reg-acc-group" role="group" aria-label="Accessories" title="Accessories">
+                          <button type="button" class="pixel-tile" data-acc="none" aria-label="No accessory" title="No accessory"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-acc="glasses" aria-label="Glasses" title="Glasses"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-acc="shades" aria-label="Sunglasses" title="Sunglasses"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-acc="blush" aria-label="Rosy cheeks" title="Rosy cheeks"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-acc="headphones" aria-label="Headphones" title="Headphones"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-acc="backpack" aria-label="Backpack" title="Backpack"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-acc="cane" aria-label="Walking cane" title="Walking cane"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-acc="flower" aria-label="Camellia hairpin" title="Camellia hairpin"><canvas width="36" height="36"></canvas></button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="wardrobe-row">
+                      <span class="wardrobe-ico" aria-hidden="true" title="Carry"><svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6.5" width="10" height="8" rx="2"></rect><path d="M6.8 6.5V5a2.2 2.2 0 0 1 4.4 0v1.5"></path></svg></span>
+                      <div class="wardrobe-cell">
+                        <div class="tile-group" id="reg-carry-group" role="group" aria-label="Carry item" title="Carry item">
+                          <button type="button" class="pixel-tile" data-carry="none" aria-label="Hands free" title="Hands free"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-carry="umbrella" aria-label="Umbrella" title="Umbrella"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-carry="coffee" aria-label="NYC coffee" title="NYC coffee"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-carry="lantern" aria-label="Paper lantern" title="Paper lantern"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-carry="pizza" aria-label="Pizza slice" title="Pizza slice"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-carry="mandarin" aria-label="Mandarin" title="Mandarin"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-carry="sparkler" aria-label="Sparkler" title="Sparkler"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-carry="boba" aria-label="Boba milk tea" title="Boba milk tea"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-carry="chrysanthemum" aria-label="White chrysanthemum" title="White chrysanthemum"><canvas width="36" height="36"></canvas></button>
+                          <button type="button" class="pixel-tile" data-carry="zongzi" aria-label="Warm zongzi" title="Warm zongzi"><canvas width="36" height="36"></canvas></button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="register-actions">
+                <button type="button" id="btn-reg-back" class="secondary-btn" aria-label="Back">←</button>
+                <button type="submit" id="btn-reg-join" class="primary-btn">Walk</button>
+              </div>
+            </form>
+          </section>
+
+          <!-- Pause / menu -->
+          <section id="pause-screen" class="overlay-screen pause-screen" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+            <div class="pause-card panel">
+              <h2 id="pause-title" class="panel-heading">Paused</h2>
+
+              <div class="pause-message" id="pause-message">
+                <span class="eyebrow" id="pause-message-label">Message from home</span>
+                <p class="pause-message-text" id="pause-message-text" lang="zh-Hans">给你留了一碗面。</p>
+                <p class="pause-message-trans" id="pause-message-trans" lang="en">We saved you a bowl.</p>
+              </div>
+
+              <button type="button" id="btn-resume" class="primary-btn">Resume</button>
+
+              <div class="settings-list">
+                <div class="setting-row">
+                  <span class="setting-label" id="label-language">Language</span>
+                  <div class="seg" role="group" aria-labelledby="label-language">
+                    <button type="button" id="menu-lang-en" class="seg-btn" aria-pressed="true" lang="en">EN</button>
+                    <button type="button" id="menu-lang-zh" class="seg-btn" aria-pressed="false" lang="zh-Hans">简体中文</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <span class="setting-label" id="label-captions">Captions</span>
+                  <button type="button" id="menu-captions" class="toggle-btn" aria-pressed="true" aria-labelledby="label-captions menu-captions">On</button>
+                </div>
+                <div class="setting-row">
+                  <span class="setting-label" id="label-motion">Reduced Motion</span>
+                  <button type="button" id="btn-reduced-motion" class="toggle-btn" aria-pressed="false" aria-labelledby="label-motion btn-reduced-motion">Off</button>
+                </div>
+                <div class="setting-row">
+                  <span class="setting-label" id="label-door">Door Control</span>
+                  <div class="seg" role="group" aria-labelledby="label-door">
+                    <button type="button" id="menu-door-hold" class="seg-btn" aria-pressed="true">Hold to keep open</button>
+                    <button type="button" id="menu-door-toggle" class="seg-btn" aria-pressed="false">Tap to toggle</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <span class="setting-label" id="label-sound">Sound</span>
+                  <button type="button" id="menu-sound" class="toggle-btn" aria-pressed="false" aria-labelledby="label-sound menu-sound">Mute</button>
+                </div>
+              </div>
+
+              <div class="pause-actions">
+                <button type="button" id="btn-pause-invite" class="secondary-btn" hidden>Invite link</button>
+                <button type="button" id="btn-restart" class="secondary-btn">Replay</button>
+              </div>
+              <p id="pause-keys" class="pause-keys"></p>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

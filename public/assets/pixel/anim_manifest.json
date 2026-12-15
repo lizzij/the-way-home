@@ -1,0 +1,530 @@
+{
+ "partner": {
+  "file": "anim_char_partner.png",
+  "cellW": 22,
+  "cellH": 56,
+  "clips": {
+   "idle": {
+    "row": 0,
+    "frames": [
+     0,
+     1,
+     0,
+     2,
+     0,
+     1,
+     0
+    ],
+    "ms": [
+     900,
+     1100,
+     700,
+     130,
+     600,
+     1000,
+     500
+    ],
+    "loop": true
+   },
+   "blink": {
+    "row": 0,
+    "frames": [
+     2,
+     0
+    ],
+    "ms": [
+     130,
+     60
+    ],
+    "loop": false
+   },
+   "walk": {
+    "row": 1,
+    "frames": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "ms": [
+     140,
+     140,
+     140,
+     140
+    ],
+    "loop": true
+   }
+  }
+ },
+ "child": {
+  "file": "anim_char_child.png",
+  "cellW": 19,
+  "cellH": 45,
+  "clips": {
+   "idle": {
+    "row": 0,
+    "frames": [
+     0,
+     1,
+     0,
+     2,
+     0,
+     1,
+     0
+    ],
+    "ms": [
+     900,
+     1100,
+     700,
+     130,
+     600,
+     1000,
+     500
+    ],
+    "loop": true
+   },
+   "blink": {
+    "row": 0,
+    "frames": [
+     2,
+     0
+    ],
+    "ms": [
+     130,
+     60
+    ],
+    "loop": false
+   },
+   "walk": {
+    "row": 1,
+    "frames": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "ms": [
+     140,
+     140,
+     140,
+     140
+    ],
+    "loop": true
+   }
+  }
+ },
+ "cookIndoor": {
+  "file": "anim_char_cook_indoor.png",
+  "cellW": 24,
+  "cellH": 57,
+  "clips": {
+   "idle": {
+    "row": 0,
+    "frames": [
+     0,
+     1,
+     0,
+     2,
+     0,
+     1,
+     0
+    ],
+    "ms": [
+     900,
+     1100,
+     700,
+     130,
+     600,
+     1000,
+     500
+    ],
+    "loop": true
+   },
+   "blink": {
+    "row": 0,
+    "frames": [
+     2,
+     0
+    ],
+    "ms": [
+     130,
+     60
+    ],
+    "loop": false
+   },
+   "walk": {
+    "row": 1,
+    "frames": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "ms": [
+     140,
+     140,
+     140,
+     140
+    ],
+    "loop": true
+   }
+  }
+ },
+ "partnerSeated": {
+  "file": "anim_char_partner_seated.png",
+  "cellW": 23,
+  "cellH": 48,
+  "clips": {
+   "idle": {
+    "row": 0,
+    "frames": [
+     0,
+     1,
+     0,
+     2,
+     0,
+     1,
+     0
+    ],
+    "ms": [
+     900,
+     1100,
+     700,
+     130,
+     600,
+     1000,
+     500
+    ],
+    "loop": true
+   },
+   "blink": {
+    "row": 0,
+    "frames": [
+     2,
+     0
+    ],
+    "ms": [
+     130,
+     60
+    ],
+    "loop": false
+   },
+   "listen": {
+    "row": 1,
+    "frames": [
+     0,
+     2,
+     0,
+     1,
+     0,
+     2,
+     0
+    ],
+    "ms": [
+     1200,
+     1000,
+     900,
+     180,
+     1400,
+     1000,
+     600
+    ],
+    "loop": true
+   },
+   "eat": {
+    "row": 2,
+    "frames": [
+     0,
+     1,
+     2,
+     2,
+     1,
+     0
+    ],
+    "ms": [
+     500,
+     220,
+     380,
+     380,
+     260,
+     900
+    ],
+    "loop": true
+   }
+  }
+ },
+ "childSeated": {
+  "file": "anim_char_child_seated.png",
+  "cellW": 20,
+  "cellH": 39,
+  "clips": {
+   "idle": {
+    "row": 0,
+    "frames": [
+     0,
+     1,
+     0,
+     2,
+     0,
+     1,
+     0
+    ],
+    "ms": [
+     900,
+     1100,
+     700,
+     130,
+     600,
+     1000,
+     500
+    ],
+    "loop": true
+   },
+   "blink": {
+    "row": 0,
+    "frames": [
+     2,
+     0
+    ],
+    "ms": [
+     130,
+     60
+    ],
+    "loop": false
+   },
+   "listen": {
+    "row": 1,
+    "frames": [
+     0,
+     2,
+     0,
+     1,
+     0,
+     2,
+     0
+    ],
+    "ms": [
+     1200,
+     1000,
+     900,
+     180,
+     1400,
+     1000,
+     600
+    ],
+    "loop": true
+   },
+   "eat": {
+    "row": 2,
+    "frames": [
+     0,
+     1,
+     2,
+     2,
+     1,
+     0
+    ],
+    "ms": [
+     500,
+     220,
+     380,
+     380,
+     260,
+     900
+    ],
+    "loop": true
+   }
+  }
+ },
+ "commuterSeated": {
+  "file": "anim_char_commuter_seated.png",
+  "cellW": 25,
+  "cellH": 49,
+  "clips": {
+   "idle": {
+    "row": 0,
+    "frames": [
+     0,
+     1,
+     0,
+     2,
+     0,
+     1,
+     0
+    ],
+    "ms": [
+     1300,
+     1100,
+     700,
+     130,
+     600,
+     1000,
+     500
+    ],
+    "loop": true
+   },
+   "blink": {
+    "row": 0,
+    "frames": [
+     2,
+     0
+    ],
+    "ms": [
+     130,
+     60
+    ],
+    "loop": false
+   }
+  }
+ },
+ "santaBeard": {
+  "file": "anim_char_santa_beard.png",
+  "cellW": 27,
+  "cellH": 57,
+  "clips": {
+   "idle": {
+    "row": 0,
+    "frames": [
+     0,
+     1
+    ],
+    "ms": [
+     1700,
+     1500
+    ],
+    "loop": true
+   },
+   "walk": {
+    "row": 1,
+    "frames": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "ms": [
+     150,
+     150,
+     150,
+     150
+    ],
+    "loop": true
+   }
+  }
+ },
+ "santaSweater": {
+  "file": "anim_char_santa_sweater.png",
+  "cellW": 27,
+  "cellH": 57,
+  "clips": {
+   "idle": {
+    "row": 0,
+    "frames": [
+     0,
+     1
+    ],
+    "ms": [
+     1700,
+     1500
+    ],
+    "loop": true
+   },
+   "walk": {
+    "row": 1,
+    "frames": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "ms": [
+     150,
+     150,
+     150,
+     150
+    ],
+    "loop": true
+   }
+  }
+ },
+ "traveler": {
+  "file": "anim_char_traveler.png",
+  "cellW": 33,
+  "cellH": 57,
+  "clips": {
+   "idle": {
+    "row": 0,
+    "frames": [
+     0,
+     1
+    ],
+    "ms": [
+     1700,
+     1500
+    ],
+    "loop": true
+   },
+   "walk": {
+    "row": 1,
+    "frames": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "ms": [
+     150,
+     150,
+     150,
+     150
+    ],
+    "loop": true
+   }
+  }
+ },
+ "shopper": {
+  "file": "anim_char_shopper.png",
+  "cellW": 28,
+  "cellH": 57,
+  "clips": {
+   "idle": {
+    "row": 0,
+    "frames": [
+     0,
+     1,
+     0,
+     2,
+     0,
+     1,
+     0
+    ],
+    "ms": [
+     1200,
+     1100,
+     700,
+     130,
+     600,
+     1000,
+     500
+    ],
+    "loop": true
+   },
+   "walk": {
+    "row": 1,
+    "frames": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "ms": [
+     150,
+     150,
+     150,
+     150
+    ],
+    "loop": true
+   }
+  }
+ }
+}

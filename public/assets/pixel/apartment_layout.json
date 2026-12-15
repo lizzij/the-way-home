@@ -1,0 +1,122 @@
+{
+  "door": {
+    "x": 211,
+    "y": 231
+  },
+  "coatHook": {
+    "x": 242,
+    "y": 166
+  },
+  "sink": {
+    "x": 304,
+    "y": 170
+  },
+  "sinkStand": {
+    "x": 307,
+    "y": 201
+  },
+  "stovePot": {
+    "x": 341,
+    "y": 143
+  },
+  "windowRect": {
+    "x": 378,
+    "y": 105,
+    "w": 38,
+    "h": 75
+  },
+  "bookshelf": {
+    "x": 427,
+    "y": 202,
+    "w": 37,
+    "h": 45
+  },
+  "pendantLamp": {
+    "x": 362,
+    "y": 135
+  },
+  "fridgeDrawing": {
+    "x": 283,
+    "y": 194,
+    "w": 19,
+    "h": 21
+  },
+  "tableCenter": {
+    "x": 359,
+    "y": 209
+  },
+  "bagOnTable": {
+    "x": 360,
+    "y": 207
+  },
+  "seatPartner": {
+    "x": 338,
+    "y": 215
+  },
+  "seatChild": {
+    "x": 384,
+    "y": 209
+  },
+  "seatMother": {
+    "x": 333,
+    "y": 249
+  },
+  "chairTucked": {
+    "x": 382,
+    "y": 236
+  },
+  "chairPulled": {
+    "x": 400,
+    "y": 246
+  },
+  "cookSeated": {
+    "x": 384,
+    "y": 247
+  },
+  "bowlPartner": {
+    "x": 346,
+    "y": 204
+  },
+  "bowlChild": {
+    "x": 374,
+    "y": 202
+  },
+  "bowlMother": {
+    "x": 344,
+    "y": 215
+  },
+  "bowlCook": {
+    "x": 371,
+    "y": 214
+  },
+  "doorGreet": {
+    "cook": {
+      "x": 222,
+      "y": 238
+    },
+    "child": {
+      "x": 245,
+      "y": 241
+    },
+    "partner": {
+      "x": 258,
+      "y": 230
+    },
+    "mother": {
+      "x": 278,
+      "y": 236
+    }
+  },
+  "bagOnChair": {
+    "x": 336,
+    "y": 240
+  },
+  "bootsOnMat": {
+    "x": 218,
+    "y": 234
+  },
+  "peeledOnTable": {
+    "x": 354,
+    "y": 200
+  }
+}

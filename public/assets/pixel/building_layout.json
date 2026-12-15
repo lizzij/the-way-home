@@ -1,0 +1,95 @@
+{
+  "worldSize": {
+    "w": 640,
+    "h": 360
+  },
+  "stoopStart": {
+    "x": 232,
+    "y": 330
+  },
+  "stoopTop": {
+    "x": 292,
+    "y": 236
+  },
+  "holdDoorPos": {
+    "x": 296,
+    "y": 228
+  },
+  "outerDoorPos": {
+    "x": 323,
+    "y": 222
+  },
+  "outerDoorHinge": {
+    "x": 308,
+    "y": 218
+  },
+  "outerDoorHingeTop": {
+    "x": 308,
+    "y": 130
+  },
+  "outerDoorWidth": 31,
+  "outerDoorHeight": 88,
+  "outerDoorRect": {
+    "x": 308,
+    "y": 130,
+    "w": 31,
+    "h": 92
+  },
+  "pillarWalkY": 222,
+  "vestibuleEntry": {
+    "x": 410,
+    "y": 222
+  },
+  "vestibuleCenter": {
+    "x": 470,
+    "y": 220
+  },
+  "vestibuleFloor": [
+    {
+      "x": 390,
+      "y": 222
+    },
+    {
+      "x": 480,
+      "y": 178
+    },
+    {
+      "x": 560,
+      "y": 215
+    },
+    {
+      "x": 455,
+      "y": 262
+    }
+  ],
+  "lightSwitchPos": {
+    "x": 491,
+    "y": 124
+  },
+  "innerDoorPos": {
+    "x": 518,
+    "y": 204
+  },
+  "innerDoorRect": {
+    "x": 503,
+    "y": 76,
+    "w": 46,
+    "h": 126
+  },
+  "neighborStart": {
+    "x": 120,
+    "y": 334
+  },
+  "neighborWaitInner": {
+    "x": 538,
+    "y": 212
+  },
+  "stoopLampPos": {
+    "x": 261,
+    "y": 123
+  },
+  "vestibuleLampPos": {
+    "x": 458,
+    "y": 84
+  }
+}
